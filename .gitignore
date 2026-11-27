@@ -1,0 +1,90 @@
+# ==========================================
+# 1. PYTHON & MÔI TRƯỜNG ẢO
+# ==========================================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Virtual Environments (Conda, venv, virtualenv)
+.venv/
+venv/
+ENV/
+env/
+conda/
+.conda/
+
+# ==========================================
+# 2. DỮ LIỆU HUẤN LUYỆN & MÔ HÌNH ĐÃ LƯU (MODELS / CHECKPOINTS)
+# ==========================================
+# Không đẩy checkpoint nặng hàng trăm MB lên git (dùng Google Drive / Wandb để lưu)
+*.pth
+*.pt
+*.ckpt
+weights/
+saved_models/
+checkpoints/
+
+# Dữ liệu mô phỏng lớn / Dataset thô
+data/raw/
+data/processed/
+*.csv
+*.json
+*.h5
+*.npy
+*.npz
+
+# ==========================================
+# 3. KẾT QUẢ HUẤN LUYỆN, LOGS & BIỂU ĐỒ
+# ==========================================
+runs/
+logs/
+tensorboard_logs/
+wandb/
+outputs/
+plots/
+*.png
+*.jpg
+*.pdf
+
+# ==========================================
+# 4. IDE & CÔNG CỤ LẬP TRÌNH (VS Code, PyCharm, Jupyter)
+# ==========================================
+# VS Code
+.vscode/
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+
+# PyCharm / IntelliJ IDEA
+.idea/
+*.iml
+*.iws
+out/
+
+# Jupyter Notebook
+.ipynb_checkpoints
+*/.ipynb_checkpoints/*
+
+# ==========================================
+# 5. HỆ THỐNG ĐIỀU HÀNH (OS Files)
+# =================================
