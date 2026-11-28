@@ -4,7 +4,7 @@ import torch.nn.functional as F
 from torch.distributions import Normal
 
 class Actor(nn.Module):
-    def __init__(self, state_dim, action_dim, max_action, hidden_dim=128):
+    def __init__(self, state_dim, action_dim, action_low, action_high, hidden_dim=128):
         super(Actor, self).__init__()
         #Các lớp ẩn
         self.l1 = nn.Linear(state_dim, hidden_dim)
@@ -12,7 +12,8 @@ class Actor(nn.Module):
         #Lớp đầu ra mean và log standard deviation
         self.mean_layer = nn.Linear(hidden_dim, action_dim)
         self.std_log_layer = nn.Linear(hidden_dim, action_dim)
-        self.max_action = max_action
+        self.register_buffer("action_low", torch.tensor(action_low, dtype=torch.float32))
+        self.register_buffer("action_high", torch.tensor(action_high, dtype=torch.float32))
 
     def forward(self, state):
         a = F.relu(self.l1(state))
@@ -27,10 +28,12 @@ class Actor(nn.Module):
         std = log_std.exp() # Fixed standard deviation
         dist = Normal(mean, std)
         u = dist.rsample()  # Reparameterization trick
-        action = (torch.tanh(u) + 1) / 2 * self.max_action
-        log_prob = dist.log(u) - torch.log(1 - torch.tanh(u)**2)
+        action = torch.tanh(u)
+        log_prob = dist.log_prob(u) - torch.log(1 - action**2)
         log_prob = log_prob.sum(dim=-1, keepdim=True)
-        return action.clamp(-self.max_action, self.max_action), log_prob
+        scale = (self.action_high - self.action_low) / 2
+        action = self.action_low + (action + 1) * scale
+        return action, log_prob
 
     def select_action(self, state): #For test
         # Bước 1: Chuẩn bị dữ liệu đầu vào cho PyTorch
@@ -41,7 +44,8 @@ class Actor(nn.Module):
         
         # Bước 3: Đưa Mean qua hàm Tanh và quy đổi về biên độ thực tế
         action = torch.tanh(mean)
-        scaled_action = (action + 1) / 2.0 * self.max_action
+        scale = (self.action_high - self.action_low) / 2
+        scaled_action = self.action_low + (action + 1) * scale
         
         # Bước 4: Chuyển đổi ngược từ Tensor về mảng NumPy để môi trường hiểu được
         return scaled_action.detach().cpu().numpy()[0]

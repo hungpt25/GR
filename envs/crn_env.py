@@ -1,7 +1,7 @@
 import numpy as np
 
-class CogniticeRadioEnv:
-    def __init__(self, num_su):
+class CognitiveRadioEnv:
+    def __init__(self, num_su, state_dim):
         self.N_SU = num_su                      #Số lượng SU
         self.P_max = 1                          #Công suất phát tối đa
         self.N = 20                             #Số lượng kênh
@@ -18,7 +18,7 @@ class CogniticeRadioEnv:
         self.w2 = 0.7                           #Phạt nhiễu
         self.beta = 0.5                         #Hệ số cân bằng giữa phần thưởng cá nhân và phần thưởng toàn cục
 
-        self.S = np.zeros((self.N, 1 + self.N_SU))  #Khởi tạo trạng thái ban đầu
+        self.S = np.zeros((self.N, 1 + self.N_SU, state_dim))  #Khởi tạo trạng thái ban đầu
 
         self.data_rate = np.zeros((self.N, self.N_SU))
         self.personal_reward_combined = np.zeros((self.N, self.N_SU))
@@ -30,25 +30,25 @@ class CogniticeRadioEnv:
         self.P_pt = np.zeros((self.N, 2))  #Công suất phát của PU
         self.k = np.zeros((self.N, self.N_SU))    #Chỉ số hành động SU (0: thu năng lượng + truyền tin, 1: thu năng lượng)
         self.rho = np.zeros((self.N, self.N_SU))   #Hệ số kênh truyền của SU
-        self.E_ambient = np.random.uniform(0, self.E_max)  #Năng lượng thu hoạch từ môi trường
+        self.E_ambient = np.random.uniform(0, self.E_max, size=self.N)  #Năng lượng thu hoạch từ môi trường
         self.energy_used = np.zeros((self.N, self.N_SU))  #Năng lượng sử dụng của SU
         self.noise_to_PU = np.zeros((self.N, self.N_SU))  #Nhiễu gây ra cho PU bởi SU
         self.SU_noise = np.zeros((self.N, self.N_SU))
 
 
     def generate_random_channel(self):
-        self.g_pt1_st = np.random.exponential(scale=1 / self.epsilon, size=(self.N, self.N_SU[1]))  #Khởi tạo kênh truyền từ PU1 đến SU_tx
-        self.g_pt2_st = np.random.exponential(scale=1 / self.epsilon, size=(self.N, self.N_SU[1]))  #Khởi tạo kênh truyền từ PU2 đến SU_tx
-        self.g_pt1_sr = np.random.exponential(scale=1 / self.epsilon, size=(self.N, self.N_SU[1]))  #Khởi tạo kênh truyền từ PU1 đến SU_rx
+        self.g_pt1_st = np.random.exponential(scale=1 / self.epsilon, size=(self.N, self.N_SU))  #Khởi tạo kênh truyền từ PU1 đến SU_tx
+        self.g_pt2_st = np.random.exponential(scale=1 / self.epsilon, size=(self.N, self.N_SU))  #Khởi tạo kênh truyền từ PU2 đến SU_tx
+        self.g_pt1_sr = np.random.exponential(scale=1 / self.epsilon, size=(self.N, self.N_SU))  #Khởi tạo kênh truyền từ PU1 đến SU_rx
         self.g_pt1_pr1 = np.random.exponential(scale=1 / self.epsilon, size=(self.N))  #Khởi tạo kênh truyền từ PU1 đến PU1
         self.g_pt2_pr2 = np.random.exponential(scale=1 / self.epsilon, size=(self.N))  #Khởi tạo kênh truyền từ PU2 đến PU2
-        self.g_st_pr1 = np.random.exponential(scale=1 / self.epsilon, size=(self.N, self.N_SU[1]))  #Khởi tạo kênh truyền từ SU_tx đến PU1
-        self.g_st_pr2 = np.random.exponential(scale=1 / self.epsilon, size=(self.N, self.N_SU[1]))  #Khởi tạo kênh truyền từ SU_tx đến PU2
-        self.g_st_sr = np.random.exponential(scale=1 / self.epsilon, size=(self.N, self.N_SU[1], self.N_SU[1]))  #Khởi tạo kênh truyền từ SU_tx đến SU_rx
+        self.g_st_pr1 = np.random.exponential(scale=1 / self.epsilon, size=(self.N, self.N_SU))  #Khởi tạo kênh truyền từ SU_tx đến PU1
+        self.g_st_pr2 = np.random.exponential(scale=1 / self.epsilon, size=(self.N, self.N_SU))  #Khởi tạo kênh truyền từ SU_tx đến PU2
+        self.g_st_sr = np.random.exponential(scale=1 / self.epsilon, size=(self.N, self.N_SU, self.N_SU))  #Khởi tạo kênh truyền từ SU_tx đến SU_rx
 
 
     def get_local_observation(self,time_step, su_index):
-        self.S[0][su_index] = np.concatenate((self.E[time_step - 1][su_index] if time_step > 0 else 0, 
+        self.S[time_step][su_index] = np.array((self.E[time_step - 1][su_index] if time_step > 0 else 0, 
                                            self.C[time_step][su_index], 
                                            self.g_pt1_st[time_step][su_index], 
                                            self.g_pt2_st[time_step][su_index],
@@ -56,22 +56,26 @@ class CogniticeRadioEnv:
                                            self.g_pt1_sr[time_step][su_index], 
                                            self.g_st_pr1[time_step][su_index], 
                                            self.g_st_pr2[time_step][su_index]))
-        return self.S[0][su_index]
+        return self.S[time_step][su_index]
 
 
     def reset(self):
-        self.E = np.zeros((self.N, self.N_SU[1]))  #Khởi tạo năng lượng thu hoạch ban đầu
-        self.C = np.zeros((self.N, self.N_SU[1]))  #Khởi tạo năng lượng dự trữ ban đầu
+        self.E = np.zeros((self.N, self.N_SU))  #Khởi tạo năng lượng thu hoạch ban đầu
+        self.C = np.zeros((self.N, self.N_SU))  #Khởi tạo năng lượng dự trữ ban đầu
         self.generate_random_channel()
         self.v = [1] * self.A + [0] * (self.N - self.A)  #Kênh đầu tiên bị chiếm bởi PU1, các kênh còn lại chiếm bởi PU2
-        self.S[0] = [self.v[0], *[self.get_local_observation(0, su_index) for su_index in range(self.N_SU[1])]]
+        self.S[0] = 0
+        for su_index in range(self.N_SU):
+            self.get_local_observation(0, su_index)
+        
+        self.S[0, -1, 0] = self.v[0]
         return self.S[0]
 
 
     def calculate_energy_harvested(self, time_step, SU_index):
         return (self.rho[time_step][SU_index] * 
                 self.T * 
-                sum(self.P_pt[time_step]) * 
+                (self.P_pt[time_step][0] + self.P_pt[time_step][1]) * 
                 self.eta * 
                 (self.g_pt1_st[time_step][SU_index] + self.g_pt2_st[time_step][SU_index]) + 
                 self.E_ambient[time_step])
@@ -83,11 +87,11 @@ class CogniticeRadioEnv:
 
 
     def step(self, actions, time_step, PU_power): #action: [k_i_t, P_sti_t, p_i_t]
-        for i in range(self.N_SU[1]):
+        for i in range(self.N_SU):
             self.P_st[time_step][i] = actions[i][1]  #Công suất phát của SU_tx
             self.k[time_step][i] = actions[i][0]   #Chỉ số hành động SU
             self.rho[time_step][i] = actions[i][2]  #Hệ số kênh truyền của SU
-            self.P_pt = PU_power  #Công suất phát của PU
+            self.P_pt[time_step] = [PU_power, PU_power]  #Công suất phát của PU
             
 
             #Năng lượng thu hoạch của SU
@@ -102,7 +106,7 @@ class CogniticeRadioEnv:
             #Noise của các SU khác  
             for j in range(0, i):
                 self.SU_noise[time_step][i] += (1 - self.rho[time_step][j]) * self.P_st[time_step][j] * self.g_st_sr[time_step][j][i]
-            for j in range(i + 1, self.N_SU[1]):
+            for j in range(i + 1, self.N_SU):
                 self.SU_noise[time_step][i] += (1 - self.rho[time_step][j]) * self.P_st[time_step][j] * self.g_st_sr[time_step][j][i]
             
             #Signal to Noise plus Interference Ratio (SINR) của SU
@@ -131,13 +135,17 @@ class CogniticeRadioEnv:
 
 
         #Tính toán phần thưởng cá nhân của SU
-        for i in range(self.N_SU[1]):
+        for i in range(self.N_SU):
             self.personal_reward_combined[time_step][i] = self.beta * self.global_reward + (1 - self.beta) * (self.personal_reward[time_step][i] - self.penalties[time_step][i])  
 
         #Cập nhật trạng thái của SU ở đầu khe thời gian tiếp theo (t+1)
-        self.S[time_step + 1] = [self.v[time_step + 1], *[self.get_local_observation(time_step + 1, su_index) for su_index in range(self.N_SU[1])]]
+        if time_step < self.N - 1:
+            for su_index in range(self.N_SU):
+                self.get_local_observation(time_step + 1, su_index)
+            self.S[time_step + 1][-1][0] = self.v[time_step + 1]
 
-        if time_step == self.N - 1:
+        done = False
+        if time_step == self.N - 2:
             done = True
 
         return self.S[time_step + 1], self.personal_reward_combined[time_step], self.global_reward, done
