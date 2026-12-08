@@ -152,10 +152,10 @@ def evaluate_all(
             env, num_eval_episodes, masac_policy
         ),
         "Fixed (0.5P, 0.5rho)": run_policy_episodes(
-            env, num_eval_episodes, lambda s: select_fixed_actions(num_su, max_action, 0.0, 0.5, 0.5)
+            env, num_eval_episodes, lambda s: select_fixed_actions(num_su, 1, 0.0, 0.5, 0.5)
         ),
         "Random": run_policy_episodes(
-            env, num_eval_episodes, lambda s: select_random_actions(num_su, max_action)
+            env, num_eval_episodes, lambda s: select_random_actions(num_su, 1)
         ),
     }
 
