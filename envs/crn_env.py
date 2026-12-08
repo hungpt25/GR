@@ -45,7 +45,8 @@ class CognitiveRadioEnv:
         self.g_st_pr1 = np.random.exponential(scale=1 / self.epsilon, size=(self.N, self.N_SU))  #Khởi tạo kênh truyền từ SU_tx đến PU1
         self.g_st_pr2 = np.random.exponential(scale=1 / self.epsilon, size=(self.N, self.N_SU))  #Khởi tạo kênh truyền từ SU_tx đến PU2
         self.g_st_sr = np.random.exponential(scale=1 / self.epsilon, size=(self.N, self.N_SU, self.N_SU))  #Khởi tạo kênh truyền từ SU_tx đến SU_rx
-
+        self.E_ambient = np.random.uniform(0, self.E_max, size=self.N)
+        
 
     def get_local_observation(self,time_step, su_index):
         self.S[time_step][su_index] = np.array((self.E[time_step - 1][su_index] if time_step > 0 else 0, 
@@ -60,8 +61,10 @@ class CognitiveRadioEnv:
 
 
     def reset(self):
+        self.global_reward = 0.0
         self.E = np.zeros((self.N, self.N_SU))  #Khởi tạo năng lượng thu hoạch ban đầu
         self.C = np.zeros((self.N, self.N_SU))  #Khởi tạo năng lượng dự trữ ban đầu
+        self.SU_noise = np.zeros((self.N, self.N_SU))
         self.generate_random_channel()
         self.v = [1] * self.A + [0] * (self.N - self.A)  #Kênh đầu tiên bị chiếm bởi PU1, các kênh còn lại chiếm bởi PU2
         self.S[0] = 0
@@ -87,6 +90,8 @@ class CognitiveRadioEnv:
 
 
     def step(self, actions, time_step, PU_power): #action: [k_i_t, P_sti_t, p_i_t]
+        self.current_step = time_step
+        step_global_reward = 0.0
         for i in range(self.N_SU):
             self.P_st[time_step][i] = actions[i][1]  #Công suất phát của SU_tx
             self.k[time_step][i] = actions[i][0]   #Chỉ số hành động SU
@@ -130,8 +135,11 @@ class CognitiveRadioEnv:
                 self.personal_reward[time_step][i] = 0  #Nếu SU thu thập năng lượng, thưởng của SU sẽ bằng 0
             else: self.personal_reward[time_step][i] = -1 #Thưởng = -1 với các trường hợp còn lại
 
-            self.global_reward += self.data_rate[time_step][i] #Thưởng toàn cục
+            step_global_reward += self.data_rate[time_step][i] #Thưởng toàn cục
             self.penalties[time_step][i] = self.calculate_penalties(time_step, i)
+            
+        
+        self.global_reward = step_global_reward
 
 
         #Tính toán phần thưởng cá nhân của SU

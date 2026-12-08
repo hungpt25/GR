@@ -4,6 +4,9 @@ import torch.nn.functional as F
 from torch.distributions import Normal
 
 class Actor(nn.Module):
+    action_low: torch.Tensor
+    action_high: torch.Tensor
+
     def __init__(self, state_dim, action_dim, action_low, action_high, hidden_dim=128):
         super(Actor, self).__init__()
         #Các lớp ẩn
@@ -23,7 +26,7 @@ class Actor(nn.Module):
         log_std = self.std_log_layer(a)
         return mean, log_std
 
-    def sample(self, state):
+    def sample(self, state: torch.Tensor):
         mean, log_std = self.forward(state)
         std = log_std.exp() # Fixed standard deviation
         dist = Normal(mean, std)
