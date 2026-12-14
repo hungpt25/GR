@@ -38,7 +38,8 @@ def run_policy_episodes(env, num_eval_episodes: int, action_fn):
     ep_energy_rates = []
 
     for _ in range(num_eval_episodes):
-        local_states = env.reset()
+        init_states = env.reset()
+        local_states = init_states[:-1]
         done = False
 
         total_reward = 0.0
@@ -47,24 +48,28 @@ def run_policy_episodes(env, num_eval_episodes: int, action_fn):
         energy_viol = 0
         t_step = 0
 
+        powers = np.random.uniform(0.0, env.P_max, size=env.N)
+
         while not done:
             actions = action_fn(local_states)
-            next_local_states, global_rewards, personal_reward, done = env.step(actions, t_step, 1.0)
+            next_states, _, global_reward, done = env.step(
+                actions, t_step, float(powers[t_step])
+            )
 
-            total_reward += float(np.sum(global_rewards))
+            total_reward += float(global_reward)
             total_throughput += float(np.sum(env.data_rate[t_step]))
 
             threshold = env.I_pr1 if t_step < 11 else env.I_pr2
             for i in range(num_su):
                 if env.noise_to_PU[t_step][i] > threshold:
-                    interference_viol += (env.noise_to_PU[t_step][i] - threshold)
+                    interference_viol += 1
                 if env.energy_used[t_step][i] > env.C[t_step][i]:
-                    energy_viol += (env.energy_used[t_step][i] - env.C[t_step][i])
+                    energy_viol += 1
 
-            local_states = next_local_states
+            local_states = next_states[:-1]
             t_step += 1
 
-        total_slots = env.N * num_su
+        total_slots = max(1, t_step * num_su)
         ep_rewards.append(total_reward)
         ep_throughputs.append(total_throughput)
         ep_interference_rates.append(interference_viol / total_slots)
@@ -144,7 +149,11 @@ def evaluate_all(
         acts = []
         with torch.no_grad():
             for i, actor in enumerate(actors):
-                acts.append(actor.select_action(local_states[i]))
+                state_t = torch.as_tensor(local_states[i], dtype=torch.float32, device=device).unsqueeze(0)
+                raw_act = actor.select_action(state_t)
+                act_np = np.asarray(raw_act, dtype=np.float32).reshape(-1).copy()
+                act_np[0] = 1.0 if act_np[0] >= 0.5 else 0.0
+                acts.append(act_np)
         return acts
 
     results = {

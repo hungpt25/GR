@@ -30,10 +30,13 @@ class Actor(nn.Module):
         mean, log_std = self.forward(state)
         std = log_std.exp() # Fixed standard deviation
         dist = Normal(mean, std)
+        
         u = dist.rsample()  # Reparameterization trick
         action = torch.tanh(u)
-        log_prob = dist.log_prob(u) - torch.log(1 - action**2)
+        
+        log_prob = dist.log_prob(u) - torch.log(1 - action**2 + 1e-5)
         log_prob = log_prob.sum(dim=-1, keepdim=True)
+        
         scale = (self.action_high - self.action_low) / 2
         action = self.action_low + (action + 1) * scale
         return action, log_prob

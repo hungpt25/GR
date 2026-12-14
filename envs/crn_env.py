@@ -14,8 +14,8 @@ class CognitiveRadioEnv:
         self.E_max = 0.2                        #Năng lượng tối đa thu thập
         self.C_max = 0.5                        #Năng lượng dự trữ tối đa
         self.epsilon = 1.0                      #Hệ số kênh truyền
-        self.w1 = 0.3                           #Phạt năng lượng
-        self.w2 = 0.7                           #Phạt nhiễu
+        self.w1 = 0.5                           #Phạt năng lượng
+        self.w2 = 0.5                           #Phạt nhiễu
         self.beta = 0.5                         #Hệ số cân bằng giữa phần thưởng cá nhân và phần thưởng toàn cục
 
         self.S = np.zeros((self.N, 1 + self.N_SU, state_dim))  #Khởi tạo trạng thái ban đầu
@@ -34,6 +34,7 @@ class CognitiveRadioEnv:
         self.energy_used = np.zeros((self.N, self.N_SU))  #Năng lượng sử dụng của SU
         self.noise_to_PU = np.zeros((self.N, self.N_SU))  #Nhiễu gây ra cho PU bởi SU
         self.SU_noise = np.zeros((self.N, self.N_SU))
+        self.powers = []
 
 
     def generate_random_channel(self):
@@ -46,6 +47,10 @@ class CognitiveRadioEnv:
         self.g_st_pr2 = np.random.exponential(scale=1 / self.epsilon, size=(self.N, self.N_SU))  #Khởi tạo kênh truyền từ SU_tx đến PU2
         self.g_st_sr = np.random.exponential(scale=1 / self.epsilon, size=(self.N, self.N_SU, self.N_SU))  #Khởi tạo kênh truyền từ SU_tx đến SU_rx
         self.E_ambient = np.random.uniform(0, self.E_max, size=self.N)
+        for i in range(self.N):   
+            PU_Power1 = np.random.uniform(0, self.P_max)
+            PU_Power2 = np.random.uniform(0, self.P_max)
+            self.powers.append([PU_Power1, PU_Power2])
         
 
     def get_local_observation(self,time_step, su_index):
@@ -86,17 +91,17 @@ class CognitiveRadioEnv:
 
     def calculate_penalties(self, time_step, SU_index):
         return (self.w1 * max(0, self.energy_used[time_step][SU_index] - self.C[time_step][SU_index]) + 
-                self.w2 * max(0, self.noise_to_PU[time_step][SU_index] - (self.I_pr1 if time_step < 11 else self.I_pr2)))  #Tính toán phạt năng lượng và phạt nhiễu
+                self.w2 * max(0, self.noise_to_PU[time_step][SU_index] - (self.I_pr1 if time_step < self.A else self.I_pr2)))  #Tính toán phạt năng lượng và phạt nhiễu
 
 
-    def step(self, actions, time_step, PU_power): #action: [k_i_t, P_sti_t, p_i_t]
+    def step(self, actions, time_step): #action: [k_i_t, P_sti_t, p_i_t]
         self.current_step = time_step
         step_global_reward = 0.0
         for i in range(self.N_SU):
             self.P_st[time_step][i] = actions[i][1]  #Công suất phát của SU_tx
-            self.k[time_step][i] = actions[i][0]   #Chỉ số hành động SU
+            self.k[time_step][i] = 1.0 if actions[i][0] > 0.5 else 0.0   #Chỉ số hành động SU
             self.rho[time_step][i] = actions[i][2]  #Hệ số kênh truyền của SU
-            self.P_pt[time_step] = [PU_power, PU_power]  #Công suất phát của PU
+            self.P_pt[time_step] = self.powers[time_step]  #Công suất phát của PU
             
 
             #Năng lượng thu hoạch của SU
@@ -119,32 +124,37 @@ class CognitiveRadioEnv:
             SINR_2 = ((1 - self.rho[time_step][i]) * self.P_st[time_step][i] * self.g_st_sr[time_step][i][i]) / (self.N_0 + self.SU_noise[time_step][i])
             
             #Data rate của SU
-            if time_step <11: #Tính toán tốc độ dữ liệu của SU khi PU1 đang hoạt động
+            if time_step < self.A: #Tính toán tốc độ dữ liệu của SU khi PU1 đang hoạt động
                 self.data_rate[time_step][i] = self.T * np.log2(1 + SINR_1)  
+                print(f"SU{i+1} data_rate at time_step[{time_step}]:{self.data_rate[time_step][i]:.2f}")
                 #Tính toán nhiễu gây ra cho PU1 bởi SU
                 self.noise_to_PU[time_step][i] = (1 - self.rho[time_step][i]) * self.P_st[time_step][i] * self.g_st_pr1[time_step][i]  
             else: #Tính toán tốc độ dữ liệu của SU khi PU2 đang hoạt động
                 self.data_rate[time_step][i] = self.T * np.log2(1 + SINR_2)  
+                print(f"SU{i+1} data_rate at time_step[{time_step}]:{self.data_rate[time_step][i]:.2f}")
                 #Tính toán nhiễu gây ra cho PU2 bởi SU
                 self.noise_to_PU[time_step][i] = (1 - self.rho[time_step][i]) * self.P_st[time_step][i] * self.g_st_pr2[time_step][i]  
 
-            #Thưởng cá nhân của SU
-            if self.k[time_step][i] == 0 and (1 - self.rho[time_step][i]) * self.P_st[time_step][i] * self.T <= self.C[time_step][i] and self.noise_to_PU[time_step][i] <= self.I_pr1:
+            #Thưởng cá nhân ko phạt của SU
+            if self.k[time_step][i] == 0 and (1 - self.rho[time_step][i]) * self.P_st[time_step][i] * self.T <= self.C[time_step][i] and self.noise_to_PU[time_step][i] <= self.I_pr1 if time_step < self.A else self.I_pr2:
                 self.personal_reward[time_step][i] = self.data_rate[time_step][i]  #Nếu SU ko gây nhiễu cho PU, thưởng của SU sẽ bằng data rate
             elif self.k[time_step][i] == 1 and (1 - self.rho[time_step][i]) * self.P_st[time_step][i] * self.T > self.C[time_step][i]:
                 self.personal_reward[time_step][i] = 0  #Nếu SU thu thập năng lượng, thưởng của SU sẽ bằng 0
             else: self.personal_reward[time_step][i] = -1 #Thưởng = -1 với các trường hợp còn lại
 
-            step_global_reward += self.data_rate[time_step][i] #Thưởng toàn cục
+            print(f"personal_reward at timestep[{time_step}]: {self.personal_reward[time_step][i]:.2f}")
+            step_global_reward += self.personal_reward[time_step][i] #Thưởng toàn cục
             self.penalties[time_step][i] = self.calculate_penalties(time_step, i)
-            
+            print(f"penalties at timestep[{time_step}]: {self.penalties[time_step][i]:.2f}")
         
         self.global_reward = step_global_reward
+        print(f"global reward: {self.global_reward}")
 
 
         #Tính toán phần thưởng cá nhân của SU
         for i in range(self.N_SU):
             self.personal_reward_combined[time_step][i] = self.beta * self.global_reward + (1 - self.beta) * (self.personal_reward[time_step][i] - self.penalties[time_step][i])  
+            print(f"personal_reward_combined for su[{i+1}] at timestep[{time_step}]: {self.personal_reward_combined[time_step][i]:.2f}")
 
         #Cập nhật trạng thái của SU ở đầu khe thời gian tiếp theo (t+1)
         if time_step < self.N - 1:

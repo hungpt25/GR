@@ -21,26 +21,110 @@ global_state_dim = num_su * state_dim
 total_action_dim = num_su * action_dim
 
 # Khởi tạo Buffer và Mạng nơ-ron
+device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+print('using device:', device)
 replay_buffer = MultiAgentReplayBuffer(buffer_size=100000)
-actors = [Actor(state_dim, action_dim, action_low=action_low, action_high=action_high) for _ in range(num_su)]
+actors = [Actor(state_dim, action_dim, action_low=action_low, action_high=action_high).to(device) for _ in range(num_su)]
 actor_optimizers = [optim.Adam(actor.parameters(), lr=3e-4) for actor in actors]
 
-critic = CentralizedCritic(global_state_dim=global_state_dim, total_action_dim=total_action_dim)
-target_critic = CentralizedCritic(global_state_dim=global_state_dim, total_action_dim=total_action_dim)
+critic = CentralizedCritic(global_state_dim=global_state_dim, total_action_dim=total_action_dim).to(device)
+target_critic = CentralizedCritic(global_state_dim=global_state_dim, total_action_dim=total_action_dim).to(device)
 target_critic.load_state_dict(critic.state_dict())
 critic_optimizers = optim.Adam(critic.parameters(), lr=3e-4)
-log_alpha = torch.zeros(1, requires_grad=True)
+log_alpha = torch.zeros(1, requires_grad=True, device=device)
 alpha_optimizer = torch.optim.Adam([log_alpha], lr=3e-4)
 
 batch_size = 64
 num_episodes = 1600
 gamma = 0.99 #Hệ số chiết khấu phần thưởng
 tau = 0.005 #Used for soft update
+    
+    
+def debug_one_episode(env, actors, device="cpu"):
+    global_states = env.reset()
+    local_states = global_states[:-1]
+    done = False
+    time_step = 0
 
-powers = []
-for i in range(env.N):   
-    PU_Power = np.random.uniform(0, env.P_max)
-    powers.append(PU_Power)
+    cnt_k0_tx_ok = 0      # k == 0 và thỏa mãn điều kiện thưởng data_rate
+    cnt_k1_harv_ok = 0    # k == 1 và thỏa mãn điều kiện nhánh elif hiện tại
+    cnt_else_pen = 0      # Rơi vào nhánh else (-1.0)
+    cnt_k0 = 0
+    cnt_k1 = 0
+
+    all_data_rate = []
+    all_noise_pu = []
+    all_energy_used = []
+    all_C = []
+    all_penalties = []
+    all_p_reward = []
+    all_comb_reward = []
+
+    while not done:
+        joint_actions = []
+        with torch.no_grad():
+            for i, actor in enumerate(actors):
+                act, _ = actor.sample(torch.FloatTensor(local_states[i]).unsqueeze(0).to(device))
+                joint_actions.append(act.detach().cpu().numpy()[0])
+
+        next_global_states, combined_reward, global_reward, done = env.step(
+            actions=joint_actions,
+            time_step=time_step
+        )
+        next_local_states = next_global_states[:-1]
+
+        t = time_step
+        for i in range(env.N_SU):
+            k_val = env.k[t][i]
+            p_st_val = env.P_st[t][i]
+            rho_val = env.rho[t][i]
+            c_val = env.C[t][i]
+            e_used_val = env.energy_used[t][i]
+            noise_val = env.noise_to_PU[t][i]
+            p_rew_val = env.personal_reward[t][i]
+            pen_val = env.penalties[t][i]
+
+            if k_val == 0:
+                cnt_k0 += 1
+            else:
+                cnt_k1 += 1
+
+            # Kiểm tra khớp đúng logic nhánh trong crn_env_4.py
+            tx_req = (1 - rho_val) * p_st_val * env.T
+            if k_val == 0 and tx_req <= c_val and noise_val <= env.I_pr1:
+                cnt_k0_tx_ok += 1
+            elif k_val == 1 and tx_req > c_val:
+                cnt_k1_harv_ok += 1
+            else:
+                cnt_else_pen += 1
+
+            all_data_rate.append(env.data_rate[t][i])
+            all_noise_pu.append(noise_val)
+            all_energy_used.append(e_used_val)
+            all_C.append(c_val)
+            all_penalties.append(pen_val)
+            all_p_reward.append(p_rew_val)
+
+        all_comb_reward.append(np.sum(combined_reward))
+        local_states = next_local_states
+        global_states = next_global_states
+        time_step += 1
+
+    total_su_steps = len(all_p_reward)
+    print("\n================ DEBUG 1 EPISODE ================")
+    print(f"Tổng số (step x SU) : {total_su_steps} | k=0: {cnt_k0}, k=1: {cnt_k1}")
+    print(f"Nhánh k=0 thưởng DR : {cnt_k0_tx_ok}/{total_su_steps} ({cnt_k0_tx_ok/total_su_steps*100:.1f}%)")
+    print(f"Nhánh k=1 thưởng 0  : {cnt_k1_harv_ok}/{total_su_steps} ({cnt_k1_harv_ok/total_su_steps*100:.1f}%)")
+    print(f"Nhánh else (-1)     : {cnt_else_pen}/{total_su_steps} ({cnt_else_pen/total_su_steps*100:.1f}%)")
+    print("-------------------------------------------------")
+    print(f"Avg data_rate       : {np.mean(all_data_rate):.4f}")
+    print(f"Avg noise_to_PU     : {np.mean(all_noise_pu):.4f} (I_pr1={env.I_pr1}, I_pr2={env.I_pr2})")
+    print(f"Avg energy_used     : {np.mean(all_energy_used):.4f}")
+    print(f"Avg battery C[t]    : {np.mean(all_C):.4f} (C_max={env.C_max})")
+    print(f"Avg penalties       : {np.mean(all_penalties):.4f}")
+    print(f"Avg personal_reward : {np.mean(all_p_reward):.4f}")
+    print(f"Sum combined_reward : {np.sum(all_comb_reward):.2f}")
+    print("=================================================\n")
 
 def get_global_state(local_states):
     return np.concatenate(local_states)
@@ -56,11 +140,12 @@ for episode in range(num_episodes):
         #1. Các actor chọn hành động
         joint_actions = []
         for i, actor in enumerate(actors):
-            act, _ = actor.sample(torch.FloatTensor(local_states[i]).unsqueeze(0))
+            state_t = torch.as_tensor(local_states[i], dtype=torch.float32, device=device).unsqueeze(0)
+            act, _ = actor.sample(state_t)
             joint_actions.append(act.detach().cpu().numpy()[0])
 
         #2. Thực thi hành động xuống môi trường
-        next_global_states, combined_reward, global_reward, done = env.step(actions=joint_actions, time_step=time_step, PU_power=powers[time_step])
+        next_global_states, combined_reward, global_reward, done = env.step(actions=joint_actions, time_step=time_step)
         next_local_states = next_global_states[:-1]
 
         replay_buffer.add(global_states=global_states, 
@@ -74,7 +159,7 @@ for episode in range(num_episodes):
         local_states = next_local_states
         global_states = next_global_states
 
-        if(replay_buffer.size() >= 1000):
+        if(replay_buffer.size() >= 600):
             (b_global_states, 
              b_local_states, 
              b_joint_actions, 
@@ -83,11 +168,13 @@ for episode in range(num_episodes):
              b_next_global_states,
              b_done) = replay_buffer.sample(batch_size=batch_size)
 
-            b_global_states = torch.as_tensor(b_global_states[:, :-1, :], dtype=torch.float32).flatten(start_dim=1)
-            b_local_states = torch.as_tensor(b_local_states, dtype=torch.float32)
-            b_joint_actions = torch.as_tensor(b_joint_actions, dtype=torch.float32).flatten(start_dim=1)
-            b_next_local_states = torch.as_tensor(b_next_local_states, dtype=torch.float32)
-            b_next_global_states = torch.as_tensor(b_next_global_states[:, :-1, :], dtype=torch.float32).flatten(start_dim=1)
+            b_global_states = torch.as_tensor(b_global_states[:, :-1, :], dtype=torch.float32, device=device).flatten(start_dim=1)
+            b_local_states = torch.as_tensor(b_local_states, dtype=torch.float32, device=device)
+            b_joint_actions = torch.as_tensor(b_joint_actions, dtype=torch.float32, device=device).flatten(start_dim=1)
+            b_next_local_states = torch.as_tensor(b_next_local_states, dtype=torch.float32, device=device)
+            b_next_global_states = torch.as_tensor(b_next_global_states[:, :-1, :], dtype=torch.float32, device=device).flatten(start_dim=1)
+            b_personal_rewards = torch.as_tensor(b_personal_rewards, dtype=torch.float32, device=device)
+            b_done = torch.as_tensor(b_done, dtype=torch.float32, device=device)
 
             #Loss and param update for actor and critic go here
             # --- 1. CẬP NHẬT CENTRALIZED CRITIC ---
@@ -118,9 +205,9 @@ for episode in range(num_episodes):
                 
                 # Tổng hợp phần thưởng của tất cả các agent trong batch làm phần thưởng toàn cục
                 # b_rewards có dạng [batch_size, num_su], ta sum theo chiều ngang (dim=-1)
-                batch_total_rewards = torch.FloatTensor(b_personal_rewards).sum(dim=-1, keepdim=True)
+                batch_total_rewards = b_personal_rewards.sum(dim=-1, keepdim=True)
                 
-                expected_q = batch_total_rewards + gamma * (1 - torch.FloatTensor(b_done).unsqueeze(1)) * target_q
+                expected_q = batch_total_rewards + gamma * (1 - b_done.unsqueeze(1)) * target_q
 
             # Tính Q hiện tại từ mạng Critic chính
             current_q1, current_q2 = critic(b_global_states, b_joint_actions)
@@ -168,13 +255,12 @@ for episode in range(num_episodes):
                 actor_optimizer.step()
 
             #Soft update for target critic
-            if episode % 5 == 0 and episode != 0:
-                for target_param, param in zip(target_critic.parameters(), critic.parameters()):
-                    target_param.data.copy_(tau * param.data + (1.0 - tau) * target_param.data)
+            for target_param, param in zip(target_critic.parameters(), critic.parameters()):
+                target_param.data.copy_(tau * param.data + (1.0 - tau) * target_param.data)
 
             
             
-            alpha_loss = -(log_alpha * (log_prob + target_entropy).detach()).mean() # type: ignore
+            alpha_loss = -(log_alpha * (log_prob + target_entropy).detach()).mean() 
 
             alpha_optimizer.zero_grad()
             alpha_loss.backward()
@@ -182,7 +268,10 @@ for episode in range(num_episodes):
             
         time_step += 1
 
-    print(f"Episode {episode + 1}/{num_episodes} | Total Reward: {episode_reward:.2f}")
+    print(f"Episode {episode + 1}/{num_episodes} | Total Reward: {episode_reward:.2f}!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!11")
+    if (episode + 1) % 200 == 0:
+        debug_one_episode(env, actors)
+    
 
 
 # Tạo thư mục chứa model nếu chưa có
