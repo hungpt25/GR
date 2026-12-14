@@ -144,7 +144,6 @@ class CognitiveRadioEnv:
             self.penalties[time_step][i] = self.calculate_penalties(time_step, i)
         
         self.global_reward = step_global_reward
-        print(f"global reward: {self.global_reward}")
 
 
         #Tính toán phần thưởng cá nhân của SU
