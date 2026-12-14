@@ -204,10 +204,10 @@ for episode in range(num_episodes):
                 target_q1, target_q2 = target_critic(b_next_global_states, b_next_joint_actions)
                 min_target_q = torch.min(target_q1, target_q2)
 
-                alpha = log_alpha.exp()
+                alpha_val = log_alpha.exp().detach()
                 
                 # Tính giá trị mục tiêu y (Bao gồm cả phần thưởng lai tổng cộng và thành phần Entropy)
-                target_q = min_target_q - alpha * sum_next_log_prob
+                target_q = min_target_q - alpha_val * sum_next_log_prob
                 
                 # Tổng hợp phần thưởng của tất cả các agent trong batch làm phần thưởng toàn cục
                 # b_rewards có dạng [batch_size, num_su], ta sum theo chiều ngang (dim=-1)
@@ -254,7 +254,7 @@ for episode in range(num_episodes):
                 min_q = torch.min(q1, q2)
                 
                 # Hàm loss của Actor: Tối đa hóa Q-value đồng thời tối đa hóa Entropy (cộng alpha * log_prob)
-                actor_loss = (alpha * curr_log_probs[0] - min_q).mean()
+                actor_loss = (alpha_val * curr_log_probs[0] - min_q).mean()
                 
                 # Lan truyền ngược và cập nhật trọng số Actor
                 actor_loss.backward()
@@ -279,7 +279,7 @@ for episode in range(num_episodes):
 
     print(f"Episode {episode + 1}/{num_episodes} | Total Reward: {episode_reward:.2f}!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!11")
     if (episode + 1) % 200 == 0:
-        debug_one_episode(env, actors)
+        debug_one_episode(env, actors, device=device)
     
 
 
