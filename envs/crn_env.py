@@ -126,12 +126,10 @@ class CognitiveRadioEnv:
             #Data rate của SU
             if time_step < self.A: #Tính toán tốc độ dữ liệu của SU khi PU1 đang hoạt động
                 self.data_rate[time_step][i] = self.T * np.log2(1 + SINR_1)  
-                print(f"SU{i+1} data_rate at time_step[{time_step}]:{self.data_rate[time_step][i]:.2f}")
                 #Tính toán nhiễu gây ra cho PU1 bởi SU
                 self.noise_to_PU[time_step][i] = (1 - self.rho[time_step][i]) * self.P_st[time_step][i] * self.g_st_pr1[time_step][i]  
             else: #Tính toán tốc độ dữ liệu của SU khi PU2 đang hoạt động
                 self.data_rate[time_step][i] = self.T * np.log2(1 + SINR_2)  
-                print(f"SU{i+1} data_rate at time_step[{time_step}]:{self.data_rate[time_step][i]:.2f}")
                 #Tính toán nhiễu gây ra cho PU2 bởi SU
                 self.noise_to_PU[time_step][i] = (1 - self.rho[time_step][i]) * self.P_st[time_step][i] * self.g_st_pr2[time_step][i]  
 
@@ -142,10 +140,8 @@ class CognitiveRadioEnv:
                 self.personal_reward[time_step][i] = 0  #Nếu SU thu thập năng lượng, thưởng của SU sẽ bằng 0
             else: self.personal_reward[time_step][i] = -1 #Thưởng = -1 với các trường hợp còn lại
 
-            print(f"personal_reward at timestep[{time_step}]: {self.personal_reward[time_step][i]:.2f}")
             step_global_reward += self.personal_reward[time_step][i] #Thưởng toàn cục
             self.penalties[time_step][i] = self.calculate_penalties(time_step, i)
-            print(f"penalties at timestep[{time_step}]: {self.penalties[time_step][i]:.2f}")
         
         self.global_reward = step_global_reward
         print(f"global reward: {self.global_reward}")
@@ -154,8 +150,7 @@ class CognitiveRadioEnv:
         #Tính toán phần thưởng cá nhân của SU
         for i in range(self.N_SU):
             self.personal_reward_combined[time_step][i] = self.beta * self.global_reward + (1 - self.beta) * (self.personal_reward[time_step][i] - self.penalties[time_step][i])  
-            print(f"personal_reward_combined for su[{i+1}] at timestep[{time_step}]: {self.personal_reward_combined[time_step][i]:.2f}")
-
+    
         #Cập nhật trạng thái của SU ở đầu khe thời gian tiếp theo (t+1)
         if time_step < self.N - 1:
             for su_index in range(self.N_SU):
