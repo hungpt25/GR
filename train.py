@@ -237,20 +237,20 @@ for episode in range(num_episodes):
                 for j, act_net in enumerate(actors):
                     if j == i:
                         # Agent hiện tại lấy mẫu hành động có giữ gradient
-                        act, log_prob = act_net.sample(torch.FloatTensor(b_local_states[:, j, :]))
+                        act, log_prob = act_net.sample(b_local_states[:, j, :])
                         curr_actions.append(act)
                         curr_log_probs.append(log_prob)
                     else:
                         # Các agent khác coi như đóng băng gradient tạm thời khi tối ưu agent i (hoặc cho phép tất cả cùng học)
                         with torch.no_grad():
-                            act, _ = act_net.sample(torch.FloatTensor(b_local_states[:, j, :]))
+                            act, _ = act_net.sample(b_local_states[:, j, :])
                             curr_actions.append(act)
                             
                 # Ghép lại thành joint_actions mới nhất
                 b_curr_joint_actions = torch.cat(curr_actions, dim=-1)
                 
                 # Đưa vào mạng Critic chính để đánh giá
-                q1, q2 = critic(torch.FloatTensor(b_global_states), b_curr_joint_actions)
+                q1, q2 = critic(b_global_states, b_curr_joint_actions)
                 min_q = torch.min(q1, q2)
                 
                 # Hàm loss của Actor: Tối đa hóa Q-value đồng thời tối đa hóa Entropy (cộng alpha * log_prob)
