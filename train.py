@@ -38,6 +38,9 @@ batch_size = 64
 num_episodes = 1600
 gamma = 0.99 #Hệ số chiết khấu phần thưởng
 tau = 0.005 #Used for soft update
+
+history_personal_combined = ([])
+history_global_reward = []
     
     
 def debug_one_episode(env, actors, device="cpu"):
@@ -132,7 +135,8 @@ def get_global_state(local_states):
 # --- 2. VÒNG LẶP HUẤN LUYỆN CHÍNH ---
 for episode in range(num_episodes):
     global_states = env.reset()
-    episode_reward = 0
+    episode_reward = 0.0
+    ep_personal_sum = np.zeros(num_su, dtype=np.float32)
     done = False
     time_step = 0
     local_states = global_states[:-1]
@@ -147,6 +151,9 @@ for episode in range(num_episodes):
         #2. Thực thi hành động xuống môi trường
         next_global_states, combined_reward, global_reward, done = env.step(actions=joint_actions, time_step=time_step)
         next_local_states = next_global_states[:-1]
+        
+        episode_reward += float(global_reward)
+        ep_personal_sum += np.asarray(combined_reward, dtype=np.float32)
 
         replay_buffer.add(global_states=global_states, 
                         local_states=local_states,
@@ -155,7 +162,6 @@ for episode in range(num_episodes):
                         next_local_states=next_local_states,
                         next_global_states=next_global_states, done=done)
 
-        episode_reward += global_reward
         local_states = next_local_states
         global_states = next_global_states
 
@@ -267,6 +273,9 @@ for episode in range(num_episodes):
             alpha_optimizer.step()
             
         time_step += 1
+        
+    history_global_reward.append(episode_reward)
+    history_personal_combined.append(ep_personal_sum)
 
     print(f"Episode {episode + 1}/{num_episodes} | Total Reward: {episode_reward:.2f}!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!11")
     if (episode + 1) % 200 == 0:
@@ -283,5 +292,11 @@ for i, actor in enumerate(actors):
 
 # 2. Lưu trọng số của Centralized Critic
 torch.save(critic.state_dict(), "saved_models/final/centralized_critic.pth")
+
+np.savez(
+    "saved_models/final/reward_history.npz",
+    global_reward=np.array(history_global_reward, dtype=np.float32),
+    personal_combined=np.array(history_personal_combined, dtype=np.float32),
+)
 
 print("Saved")
