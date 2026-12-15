@@ -53,7 +53,7 @@ def run_policy_episodes(env, num_eval_episodes: int, action_fn):
         while not done:
             actions = action_fn(local_states)
             next_states, _, global_reward, done = env.step(
-                actions, t_step, float(powers[t_step])
+                actions, t_step
             )
 
             total_reward += float(global_reward)
