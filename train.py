@@ -12,7 +12,6 @@ import os
 num_su = 5
 state_dim = 8  
 action_dim = 3
-alpha = 0.2  # Hệ số nhiệt độ entropy
 target_entropy = -action_dim
 env = CognitiveRadioEnv(num_su=num_su, state_dim=state_dim)
 action_low = [0.0, 0.0, 0.0]
@@ -32,6 +31,7 @@ target_critic = CentralizedCritic(global_state_dim=global_state_dim, total_actio
 target_critic.load_state_dict(critic.state_dict())
 critic_optimizers = optim.Adam(critic.parameters(), lr=3e-4)
 log_alpha = torch.zeros(1, requires_grad=True, device=device)
+log_alpha = torch.log(0.2)
 alpha_optimizer = torch.optim.Adam([log_alpha], lr=3e-4)
 
 batch_size = 64
@@ -155,12 +155,12 @@ for episode in range(num_episodes):
         episode_reward += float(global_reward)
         ep_personal_sum += np.asarray(combined_reward, dtype=np.float32)
 
-        replay_buffer.add(global_states=global_states, 
-                        local_states=local_states,
-                        joint_actions=joint_actions, 
-                        personal_rewards=combined_reward,
-                        next_local_states=next_local_states,
-                        next_global_states=next_global_states, done=done)
+        replay_buffer.add(global_states=global_states.copy(), 
+                        local_states=local_states.copy(),
+                        joint_actions=joint_actions.copy(), 
+                        personal_rewards=combined_reward.copy(),
+                        next_local_states=next_local_states.copy(),
+                        next_global_states=next_global_states.copy(), done=done)
 
         local_states = next_local_states
         global_states = next_global_states

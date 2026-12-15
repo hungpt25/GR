@@ -38,6 +38,7 @@ class CognitiveRadioEnv:
 
 
     def generate_random_channel(self):
+        self.powers = []
         self.g_pt1_st = np.random.exponential(scale=1 / self.epsilon, size=(self.N, self.N_SU))  #Khởi tạo kênh truyền từ PU1 đến SU_tx
         self.g_pt2_st = np.random.exponential(scale=1 / self.epsilon, size=(self.N, self.N_SU))  #Khởi tạo kênh truyền từ PU2 đến SU_tx
         self.g_pt1_sr = np.random.exponential(scale=1 / self.epsilon, size=(self.N, self.N_SU))  #Khởi tạo kênh truyền từ PU1 đến SU_rx
@@ -134,7 +135,8 @@ class CognitiveRadioEnv:
                 self.noise_to_PU[time_step][i] = (1 - self.rho[time_step][i]) * self.P_st[time_step][i] * self.g_st_pr2[time_step][i]  
 
             #Thưởng cá nhân ko phạt của SU
-            if self.k[time_step][i] == 0 and (1 - self.rho[time_step][i]) * self.P_st[time_step][i] * self.T <= self.C[time_step][i] and self.noise_to_PU[time_step][i] <= self.I_pr1 if time_step < self.A else self.I_pr2:
+            I_pr = self.I_pr1 if time_step < self.A else self.I_pr2
+            if self.k[time_step][i] == 0 and (1 - self.rho[time_step][i]) * self.P_st[time_step][i] * self.T <= self.C[time_step][i] and self.noise_to_PU[time_step][i] <= I_pr:
                 self.personal_reward[time_step][i] = self.data_rate[time_step][i]  #Nếu SU ko gây nhiễu cho PU, thưởng của SU sẽ bằng data rate
             elif self.k[time_step][i] == 1 and (1 - self.rho[time_step][i]) * self.P_st[time_step][i] * self.T > self.C[time_step][i]:
                 self.personal_reward[time_step][i] = 0  #Nếu SU thu thập năng lượng, thưởng của SU sẽ bằng 0
@@ -157,7 +159,7 @@ class CognitiveRadioEnv:
             self.S[time_step + 1][-1][0] = self.v[time_step + 1]
 
         done = False
-        if time_step == self.N - 2:
+        if time_step == self.N - 1:
             done = True
 
         return self.S[time_step + 1], self.personal_reward_combined[time_step], self.global_reward, done
