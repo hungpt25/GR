@@ -159,7 +159,7 @@ class CognitiveRadioEnv:
             self.S[time_step + 1][-1][0] = self.v[time_step + 1]
 
         done = False
-        if time_step == self.N - 1:
+        if time_step == self.N - 2:
             done = True
 
         return self.S[time_step + 1], self.personal_reward_combined[time_step], self.global_reward, done
