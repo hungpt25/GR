@@ -7,6 +7,7 @@ from utils.buffer import MultiAgentReplayBuffer
 from models.actor import Actor
 from models.critic import CentralizedCritic
 import os
+import math
 
 # --- 1. KHỞI TẠO MÔI TRƯỜNG VÀ THAM SỐ ---
 num_su = 5
@@ -30,8 +31,11 @@ critic = CentralizedCritic(global_state_dim=global_state_dim, total_action_dim=t
 target_critic = CentralizedCritic(global_state_dim=global_state_dim, total_action_dim=total_action_dim).to(device)
 target_critic.load_state_dict(critic.state_dict())
 critic_optimizers = optim.Adam(critic.parameters(), lr=3e-4)
-log_alpha = torch.zeros(1, requires_grad=True, device=device)
-log_alpha = torch.log(0.2)
+log_alpha = torch.tensor(
+    [math.log(0.2)],
+    requires_grad=True,
+    device=device
+)
 alpha_optimizer = torch.optim.Adam([log_alpha], lr=3e-4)
 
 batch_size = 64
