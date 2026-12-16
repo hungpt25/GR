@@ -11,100 +11,183 @@ def moving_average(data: np.ndarray, window: int = 30) -> np.ndarray:
   return np.convolve(data, kernel, mode="valid")
 
 
+def _plot_series_with_ma(
+    ax,
+    episodes: np.ndarray,
+    series: np.ndarray,
+    label: str,
+    window: int,
+    color=None,
+    linestyle="-",
+    linewidth: float = 1.8,
+):
+  ax.plot(episodes, series, color=color, alpha=0.18, linewidth=0.9)
+  if len(series) >= window:
+    ma = moving_average(series, window)
+    ax.plot(
+        episodes[window - 1 :],
+        ma,
+        color=color,
+        linestyle=linestyle,
+        linewidth=linewidth,
+        label=f"{label} (MA-{window})",
+    )
+  else:
+    ax.plot(
+        episodes,
+        series,
+        color=color,
+        linestyle=linestyle,
+        linewidth=linewidth,
+        label=label,
+    )
+
+
 def plot_rewards_by_episode(
     global_rewards: np.ndarray,
     personal_combined: np.ndarray,
     window: int = 30,
     save_path: str = "plots/reward_convergence.png",
 ):
-  """
-    global_rewards: shape (num_episodes,)
-    personal_combined: shape (num_episodes, num_su)
-    """
-  out_dir = os.path.dirname(save_path)
-  if out_dir:
-    os.makedirs(out_dir, exist_ok=True)
-
+  os.makedirs(os.path.dirname(save_path) or ".", exist_ok=True)
   episodes = np.arange(1, len(global_rewards) + 1)
   num_su = personal_combined.shape[1]
 
-  plt.figure(figsize=(12, 6))
+  fig, ax = plt.subplots(figsize=(12, 6))
+  for i in range(num_su):
+    _plot_series_with_ma(
+        ax, episodes, personal_combined[:, i], f"SU {i} personal", window
+    )
+  _plot_series_with_ma(
+      ax,
+      episodes,
+      global_rewards,
+      "Global Reward",
+      window,
+      color="black",
+      linestyle="--",
+      linewidth=2.4,
+  )
+
+  ax.set_title("Reward Convergence per Episode")
+  ax.set_xlabel("Episode")
+  ax.set_ylabel("Cumulative Episode Reward")
+  ax.grid(True, linestyle="--", alpha=0.4)
+  ax.legend(loc="best", fontsize=9, ncol=2)
+  fig.tight_layout()
+  fig.savefig(save_path, dpi=200)
+  plt.close(fig)
+  print(f"Đã lưu: {save_path}")
+
+
+def plot_losses_by_episode(
+    critic_loss: np.ndarray,
+    actor_loss: np.ndarray,
+    window: int = 30,
+    save_path: str = "plots/loss_convergence.png",
+):
+  """Vẽ Critic Loss và Actor Loss của từng SU (không vẽ alpha_loss)."""
+  os.makedirs(os.path.dirname(save_path) or ".", exist_ok=True)
+  episodes = np.arange(1, len(critic_loss) + 1)
+  num_su = actor_loss.shape[1]
+
+  fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(12, 8), sharex=True)
+
+  _plot_series_with_ma(
+      ax1, episodes, critic_loss, "Critic Loss", window, color="tab:red"
+  )
+  ax1.set_title("Critic Loss per Episode")
+  ax1.set_ylabel("MSE Loss")
+  ax1.grid(True, linestyle="--", alpha=0.4)
+  ax1.legend(loc="best", fontsize=9)
 
   for i in range(num_su):
-    su_series = personal_combined[:, i]
-    plt.plot(episodes, su_series, alpha=0.18, linewidth=0.9)
-    if len(su_series) >= window:
-      ma_su = moving_average(su_series, window)
-      plt.plot(
-          episodes[window - 1 :],
-          ma_su,
-          linewidth=1.8,
-          label=f"SU {i} personal_combined (MA-{window})",
-      )
-    else:
-      plt.plot(episodes, su_series, linewidth=1.8, label=f"SU {i} personal_combined")
-
-  plt.plot(episodes, global_rewards, color="black", alpha=0.2, linewidth=1.0)
-  if len(global_rewards) >= window:
-    ma_global = moving_average(global_rewards, window)
-    plt.plot(
-        episodes[window - 1 :],
-        ma_global,
-        color="black",
-        linewidth=2.5,
-        linestyle="--",
-        label=f"Global Reward (MA-{window})",
+    _plot_series_with_ma(
+        ax2, episodes, actor_loss[:, i], f"SU {i} Actor Loss", window
     )
-  else:
-    plt.plot(
-        episodes,
-        global_rewards,
-        color="black",
-        linewidth=2.5,
-        linestyle="--",
-        label="Global Reward",
-    )
+  ax2.set_title("Actor Loss per Episode (by SU)")
+  ax2.set_xlabel("Episode")
+  ax2.set_ylabel("Actor Loss")
+  ax2.grid(True, linestyle="--", alpha=0.4)
+  ax2.legend(loc="best", fontsize=9, ncol=2)
 
-  plt.title("Reward Convergence per Episode (Personal Combined vs. Global)")
-  plt.xlabel("Episode")
-  plt.ylabel("Cumulative Episode Reward")
-  plt.grid(True, linestyle="--", alpha=0.4)
-  plt.legend(loc="best", fontsize=9, ncol=2)
-  plt.tight_layout()
-  plt.savefig(save_path, dpi=200)
-  plt.close()
-  print(f"Đã lưu biểu đồ hội tụ tại: {save_path}")
+  fig.tight_layout()
+  fig.savefig(save_path, dpi=200)
+  plt.close(fig)
+  print(f"Đã lưu: {save_path}")
+
+
+def plot_su_metric_by_episode(
+    metric: np.ndarray,
+    metric_name: str,
+    y_label: str,
+    window: int = 30,
+    save_path: str = "plots/metric.png",
+):
+  """Dùng chung cho data_rate và rho theo từng SU qua từng episode."""
+  os.makedirs(os.path.dirname(save_path) or ".", exist_ok=True)
+  episodes = np.arange(1, len(metric) + 1)
+  num_su = metric.shape[1]
+
+  fig, ax = plt.subplots(figsize=(12, 6))
+  for i in range(num_su):
+    _plot_series_with_ma(ax, episodes, metric[:, i], f"SU {i} {metric_name}", window)
+
+  ax.set_title(f"{metric_name} per Episode (by SU)")
+  ax.set_xlabel("Episode")
+  ax.set_ylabel(y_label)
+  ax.grid(True, linestyle="--", alpha=0.4)
+  ax.legend(loc="best", fontsize=9, ncol=2)
+  fig.tight_layout()
+  fig.savefig(save_path, dpi=200)
+  plt.close(fig)
+  print(f"Đã lưu: {save_path}")
 
 
 if __name__ == "__main__":
-  parser = argparse.ArgumentParser(description="Plot episode reward convergence")
+  parser = argparse.ArgumentParser(description="Plot MASAC training metrics")
   parser.add_argument(
       "--npz",
       type=str,
-      default="saved_models/final/reward_history.npz",
-      help="Đường dẫn tới file reward_history.npz",
+      default="saved_models/final/training_history.npz",
+      help="Đường dẫn tới file lịch sử huấn luyện (.npz)",
   )
-  parser.add_argument(
-      "--window",
-      type=int,
-      default=30,
-      help="Độ dài cửa sổ moving average",
-  )
-  parser.add_argument(
-      "--out",
-      type=str,
-      default="plots/reward_convergence.png",
-      help="Đường dẫn file ảnh đầu ra",
-  )
+  parser.add_argument("--window", type=int, default=30)
+  parser.add_argument("--out-dir", type=str, default="plots")
   args = parser.parse_args()
 
   data = np.load(args.npz)
-  global_rewards = data["global_reward"]
-  personal_combined = data["personal_combined"]
 
-  plot_rewards_by_episode(
-      global_rewards=global_rewards,
-      personal_combined=personal_combined,
-      window=args.window,
-      save_path=args.out,
-  )
+  if "global_reward" in data and "personal_combined" in data:
+    plot_rewards_by_episode(
+        data["global_reward"],
+        data["personal_combined"],
+        window=args.window,
+        save_path=os.path.join(args.out_dir, "reward_convergence.png"),
+    )
+
+  if "critic_loss" in data and "actor_loss" in data:
+    plot_losses_by_episode(
+        data["critic_loss"],
+        data["actor_loss"],
+        window=args.window,
+        save_path=os.path.join(args.out_dir, "loss_convergence.png"),
+    )
+
+  if "data_rate" in data:
+    plot_su_metric_by_episode(
+        data["data_rate"],
+        metric_name="Data Rate",
+        y_label="Avg Data Rate per Episode",
+        window=args.window,
+        save_path=os.path.join(args.out_dir, "data_rate_by_episode.png"),
+    )
+
+  if "rho" in data:
+    plot_su_metric_by_episode(
+        data["rho"],
+        metric_name="Rho (rho)",
+        y_label="Avg Rho per Episode",
+        window=args.window,
+        save_path=os.path.join(args.out_dir, "rho_by_episode.png"),
+    )

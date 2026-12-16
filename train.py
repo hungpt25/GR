@@ -45,6 +45,10 @@ tau = 0.005 #Used for soft update
 
 history_personal_combined = ([])
 history_global_reward = []
+history_critic_loss = []
+history_actor_loss = []  # shape: (num_episodes, num_su)
+history_data_rate = []  # shape: (num_episodes, num_su)
+history_rho = []  # shape: (num_episodes, num_su)
     
     
 def debug_one_episode(env, actors, device="cpu"):
@@ -140,7 +144,17 @@ def get_global_state(local_states):
 for episode in range(num_episodes):
     global_states = env.reset()
     episode_reward = 0.0
+    
     ep_personal_sum = np.zeros(num_su, dtype=np.float32)
+    
+    ep_critic_loss_sum = 0.0
+    ep_actor_loss_sum = np.zeros(num_su, dtype=np.float32)
+    num_updates = 0
+    
+    ep_data_rate_sum = np.zeros(num_su, dtype=np.float32)
+    ep_rho_sum = np.zeros(num_su, dtype=np.float32)
+    num_steps = 0
+    
     done = False
     time_step = 0
     local_states = global_states[:-1]
@@ -158,6 +172,12 @@ for episode in range(num_episodes):
         
         episode_reward += float(global_reward)
         ep_personal_sum += np.asarray(combined_reward, dtype=np.float32)
+        t = time_step
+        if hasattr(env, "data_rate"):
+            ep_data_rate_sum += np.asarray(env.data_rate[t], dtype=np.float32)
+        if hasattr(env, "rho"):
+            ep_rho_sum += np.asarray(env.rho[t], dtype=np.float32)
+        num_steps += 1
 
         replay_buffer.add(global_states=global_states.copy(), 
                         local_states=local_states.copy(),
@@ -224,6 +244,7 @@ for episode in range(num_episodes):
 
             # Tính MSE Loss cho cả 2 mạng Q1 và Q2
             critic_loss = F.mse_loss(current_q1, expected_q) + F.mse_loss(current_q2, expected_q)
+            ep_critic_loss_sum += float(critic_loss.item())
 
             # Lan truyền ngược và cập nhật trọng số Critic
             critic_loss.backward()
@@ -259,6 +280,7 @@ for episode in range(num_episodes):
                 
                 # Hàm loss của Actor: Tối đa hóa Q-value đồng thời tối đa hóa Entropy (cộng alpha * log_prob)
                 actor_loss = (alpha_val * curr_log_probs[0] - min_q).mean()
+                ep_actor_loss_sum[i] += float(actor_loss.item())
                 
                 # Lan truyền ngược và cập nhật trọng số Actor
                 actor_loss.backward()
@@ -275,13 +297,26 @@ for episode in range(num_episodes):
             alpha_optimizer.zero_grad()
             alpha_loss.backward()
             alpha_optimizer.step()
+            num_updates += 1
             
         time_step += 1
         
     history_global_reward.append(episode_reward)
     history_personal_combined.append(ep_personal_sum)
+    
+    denom_upd = max(1, num_updates)
+    history_critic_loss.append(ep_critic_loss_sum / denom_upd)
+    history_actor_loss.append(ep_actor_loss_sum / denom_upd)
 
-    print(f"Episode {episode + 1}/{num_episodes} | Total Reward: {episode_reward:.2f}!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!11")
+    denom_step = max(1, num_steps)
+    history_data_rate.append(ep_data_rate_sum / denom_step)
+    history_rho.append(ep_rho_sum / denom_step)
+
+    print(
+      f"Episode {episode + 1}/{num_episodes} | Total Reward:"
+      f" {episode_reward:.2f} | Critic Loss:"
+      f" {history_critic_loss[-1]:.4f}"
+  )
     if (episode + 1) % 200 == 0:
         debug_one_episode(env, actors, device=device)
     
@@ -298,9 +333,12 @@ for i, actor in enumerate(actors):
 torch.save(critic.state_dict(), "saved_models/final/centralized_critic.pth")
 
 np.savez(
-    "saved_models/final/reward_history.npz",
+    "saved_models/final/training_history.npz",
     global_reward=np.array(history_global_reward, dtype=np.float32),
     personal_combined=np.array(history_personal_combined, dtype=np.float32),
+    critic_loss=np.array(history_critic_loss, dtype=np.float32),
+    actor_loss=np.array(history_actor_loss, dtype=np.float32),
+    data_rate=np.array(history_data_rate, dtype=np.float32),
+    rho=np.array(history_rho, dtype=np.float32),
 )
-
 print("Saved")
