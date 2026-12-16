@@ -39,7 +39,7 @@ log_alpha = torch.tensor(
 alpha_optimizer = torch.optim.Adam([log_alpha], lr=3e-4)
 
 batch_size = 64
-num_episodes = 1600
+num_episodes = 3200
 gamma = 0.99 #Hệ số chiết khấu phần thưởng
 tau = 0.005 #Used for soft update
 
