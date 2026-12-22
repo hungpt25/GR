@@ -20,7 +20,7 @@ if seed is not None:
 out_dir = f"saved_models/final_seed{seed}" if seed is not None else "saved_models/final"
 
 # --- 1. KHỞI TẠO MÔI TRƯỜNG VÀ THAM SỐ ---
-num_su = 10
+num_su = 15
 state_dim = 10   # [MỤC 3] 8 đặc trưng cũ + pha PU v[t] + thời gian t/(N-1)
 action_dim = 3
 # [MỤC 7] Critic dùng TỔNG log_prob của cả num_su agent -> target entropy cũng phải là tổng
