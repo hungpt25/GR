@@ -3,6 +3,9 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.distributions import Normal
 
+LOG_STD_MIN = -5.0
+LOG_STD_MAX = 2.0
+
 class Actor(nn.Module):
     action_low: torch.Tensor
     action_high: torch.Tensor
@@ -24,19 +27,21 @@ class Actor(nn.Module):
 
         mean = self.mean_layer(a)
         log_std = self.std_log_layer(a)
+ 
+        log_std = torch.clamp(log_std, LOG_STD_MIN, LOG_STD_MAX)
         return mean, log_std
 
     def sample(self, state: torch.Tensor):
         mean, log_std = self.forward(state)
-        std = log_std.exp() # Fixed standard deviation
+        std = log_std.exp()
         dist = Normal(mean, std)
-        
+
         u = dist.rsample()  # Reparameterization trick
         action = torch.tanh(u)
-        
+
         log_prob = dist.log_prob(u) - torch.log(1 - action**2 + 1e-5)
         log_prob = log_prob.sum(dim=-1, keepdim=True)
-        
+
         scale = (self.action_high - self.action_low) / 2
         action = self.action_low + (action + 1) * scale
         return action, log_prob
@@ -44,14 +49,14 @@ class Actor(nn.Module):
     def select_action(self, state): #For test
         # Bước 1: Chuẩn bị dữ liệu đầu vào cho PyTorch
         state = torch.FloatTensor(state).unsqueeze(0)
-        
+
         # Bước 2: Cho state đi qua mạng để lấy giá trị Mean (bỏ qua log_std)
         mean, _ = self.forward(state)
-        
+
         # Bước 3: Đưa Mean qua hàm Tanh và quy đổi về biên độ thực tế
         action = torch.tanh(mean)
         scale = (self.action_high - self.action_low) / 2
         scaled_action = self.action_low + (action + 1) * scale
-        
+
         # Bước 4: Chuyển đổi ngược từ Tensor về mảng NumPy để môi trường hiểu được
         return scaled_action.detach().cpu().numpy()[0]

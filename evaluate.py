@@ -1,19 +1,20 @@
 import os
+import sys
 import numpy as np
 import torch
 import matplotlib.pyplot as plt
 
 from envs.crn_env import CognitiveRadioEnv
-from models.actor import Actor  # Đổi cho khớp với file Actor của bạn
+from models.actor import Actor
 
 
-def select_random_actions(num_su: int, p_max: float):
-    """Baseline 1: Hành động ngẫu nhiên cho từng SU."""
+def select_random_actions(num_su: int, p_max: float, rng):
+    """Baseline 1: Hành động ngẫu nhiên cho từng SU (dùng rng riêng để không làm lệch kênh truyền)."""
     actions = []
     for _ in range(num_su):
-        k = float(np.random.choice([0.0, 1.0]))
-        p_st = float(np.random.uniform(0.0, p_max))
-        rho = float(np.random.uniform(0.0, 1.0))
+        k = float(rng.choice([0.0, 1.0]))
+        p_st = float(rng.uniform(0.0, p_max))
+        rho = float(rng.uniform(0.0, 1.0))
         actions.append(np.array([k, p_st, rho], dtype=np.float32))
     return actions
 
@@ -29,8 +30,10 @@ def select_fixed_actions(num_su: int, p_max: float, k_val=0.0, p_ratio=0.5, rho_
     return actions
 
 
-def run_policy_episodes(env, num_eval_episodes: int, action_fn):
-    """Chạy đánh giá một chính sách trên num_eval_episodes và thu thập chỉ số."""
+def run_policy_episodes(env, num_eval_episodes: int, action_fn, seed: int = 42):
+    """Chạy đánh giá một chính sách trên num_eval_episodes và thu thập chỉ số.
+    Mỗi policy được chạy với CÙNG chuỗi kênh truyền (seed giống nhau) để so sánh công bằng."""
+    np.random.seed(seed)
     num_su = env.N_SU
     ep_rewards = []
     ep_throughputs = []
@@ -38,8 +41,7 @@ def run_policy_episodes(env, num_eval_episodes: int, action_fn):
     ep_energy_rates = []
 
     for _ in range(num_eval_episodes):
-        init_states = env.reset()
-        local_states = init_states[:-1]
+        states = env.reset()          # [num_su, state_dim]
         done = False
 
         total_reward = 0.0
@@ -48,25 +50,21 @@ def run_policy_episodes(env, num_eval_episodes: int, action_fn):
         energy_viol = 0
         t_step = 0
 
-        powers = np.random.uniform(0.0, env.P_max, size=env.N)
-
         while not done:
-            actions = action_fn(local_states)
-            next_states, _, global_reward, done = env.step(
-                actions, t_step
-            )
+            actions = action_fn(states)
+            next_states, _, global_reward, done = env.step(actions, t_step)
 
             total_reward += float(global_reward)
             total_throughput += float(np.sum(env.data_rate[t_step]))
 
-            threshold = env.I_pr1 if t_step < 11 else env.I_pr2
+            threshold = env.I_pr1 if t_step < env.A else env.I_pr2
             for i in range(num_su):
                 if env.noise_to_PU[t_step][i] > threshold:
                     interference_viol += 1
                 if env.energy_used[t_step][i] > env.C[t_step][i]:
                     energy_viol += 1
 
-            local_states = next_states[:-1]
+            states = next_states
             t_step += 1
 
         total_slots = max(1, t_step * num_su)
@@ -127,15 +125,14 @@ def evaluate_all(
     model_dir: str = "saved_models/final",
     seed: int = 42,
 ):
-    np.random.seed(seed)
     torch.manual_seed(seed)
     device = torch.device("cpu")
-    state_dim = 8
+    state_dim = 10   # phải khớp với train.py / CognitiveRadioEnv.OBS_DIM
     action_dim = 3
 
     env = CognitiveRadioEnv(num_su=num_su, state_dim=state_dim)
     action_low = [0.0, 0.0, 0.0]
-    action_high = [1.0, env.P_max, 1.0] 
+    action_high = [1.0, env.P_max, 1.0]
 
     # Nạp trọng số MASAC Actors
     actors = []
@@ -145,27 +142,26 @@ def evaluate_all(
         actor.eval()
         actors.append(actor)
 
-    def masac_policy(local_states):
+    def masac_policy(states):
         acts = []
         with torch.no_grad():
             for i, actor in enumerate(actors):
-                state_t = torch.as_tensor(local_states[i], dtype=torch.float32, device=device).unsqueeze(0)
-                raw_act = actor.select_action(state_t)
+                raw_act = actor.select_action(states[i])   # states[i]: numpy [state_dim], chính sách tất định (mean)
                 act_np = np.asarray(raw_act, dtype=np.float32).reshape(-1).copy()
-                act_np[0] = 1.0 if act_np[0] >= 0.5 else 0.0
+                act_np[0] = 1.0 if act_np[0] > 0.5 else 0.0
                 acts.append(act_np)
         return acts
 
+    rand_rng = np.random.RandomState(seed + 1)
+
     results = {
-        "MASAC": run_policy_episodes(
-            env, num_eval_episodes, masac_policy
-        ),
+        "MASAC": run_policy_episodes(env, num_eval_episodes, masac_policy, seed),
         "Fixed (0.5P, 0.5rho)": run_policy_episodes(
-            env, num_eval_episodes, lambda s: select_fixed_actions(num_su, 1, 0.0, 0.5, 0.5)
-        ),
+            env, num_eval_episodes,
+            lambda s: select_fixed_actions(num_su, env.P_max, 0.0, 0.5, 0.5), seed),
         "Random": run_policy_episodes(
-            env, num_eval_episodes, lambda s: select_random_actions(num_su, 1)
-        ),
+            env, num_eval_episodes,
+            lambda s: select_random_actions(num_su, env.P_max, rand_rng), seed),
     }
 
     print(f"\n=== BẢNG SO SÁNH ({num_eval_episodes} episodes, N_SU={num_su}) ===")
@@ -183,4 +179,6 @@ def evaluate_all(
 
 
 if __name__ == "__main__":
-    evaluate_all(num_su=5, num_eval_episodes=100, model_dir="saved_models/final")
+    # python evaluate.py [model_dir]   ví dụ: python evaluate.py saved_models/final_seed0
+    model_dir = sys.argv[1] if len(sys.argv) > 1 else "saved_models/final"
+    evaluate_all(num_su=5, num_eval_episodes=100, model_dir=model_dir)
