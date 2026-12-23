@@ -174,7 +174,9 @@ def evaluate_all(
             f"Energy Viol: {res['energy_rate']:.2f}%"
         )
 
-    plot_comparison(results)
+    # Mỗi model_dir (mỗi seed) lưu ảnh riêng, không ghi đè lên nhau
+    tag = os.path.basename(os.path.normpath(model_dir))
+    plot_comparison(results, save_path=f"plots/comparison_{tag}.png")
     return results
 
 
