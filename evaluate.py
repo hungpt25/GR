@@ -181,6 +181,7 @@ def evaluate_all(
 
 
 if __name__ == "__main__":
-    # python evaluate.py [model_dir]   ví dụ: python evaluate.py saved_models/final_seed0
+    # python evaluate.py [model_dir] [num_su]   ví dụ: python evaluate.py saved_models/final_seed0 10
     model_dir = sys.argv[1] if len(sys.argv) > 1 else "saved_models/final"
-    evaluate_all(num_su=5, num_eval_episodes=100, model_dir=model_dir)
+    num_su = int(sys.argv[2]) if len(sys.argv) > 2 else 5
+    evaluate_all(num_su=num_su, num_eval_episodes=100, model_dir=model_dir)
