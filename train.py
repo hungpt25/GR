@@ -1,5 +1,6 @@
 import os
 import sys
+import json
 import math
 import random
 import numpy as np
@@ -20,7 +21,7 @@ if seed is not None:
 out_dir = f"saved_models/final_seed{seed}" if seed is not None else "saved_models/final"
 
 # --- 1. KHỞI TẠO MÔI TRƯỜNG VÀ THAM SỐ ---
-num_su = 10
+num_su = int(os.environ.get("NUM_SU", 5))   # đặt bằng biến môi trường, không cần sửa code mỗi nhánh
 state_dim = 10   # [MỤC 3] 8 đặc trưng cũ + pha PU v[t] + thời gian t/(N-1)
 action_dim = 3
 # [MỤC 7] Critic dùng TỔNG log_prob của cả num_su agent -> target entropy cũng phải là tổng
@@ -242,6 +243,11 @@ os.makedirs(out_dir, exist_ok=True)
 # 1. Lưu trọng số của tất cả các Actors (vì mỗi SU có một actor riêng)
 for i, actor in enumerate(actors):
     torch.save(actor.state_dict(), f"{out_dir}/actor_su_{i}.pth")
+
+# Lưu cấu hình để evaluate.py tự biết số SU
+with open(f"{out_dir}/config.json", "w") as f:
+    json.dump({"num_su": num_su, "state_dim": state_dim, "beta": env.beta,
+               "num_episodes": num_episodes, "seed": seed}, f)
 
 # 2. Lưu trọng số của Centralized Critic
 torch.save(critic.state_dict(), f"{out_dir}/centralized_critic.pth")

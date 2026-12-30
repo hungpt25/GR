@@ -19,7 +19,7 @@ class CognitiveRadioEnv:
         self.epsilon = 1.0                      #Hệ số kênh truyền
         self.w1 = 0.5                           #Phạt năng lượng
         self.w2 = 0.5                           #Phạt nhiễu
-        self.beta = 0.99                         #Hệ số cân bằng giữa phần thưởng cá nhân và phần thưởng toàn cục
+        self.beta = 0.8                         #Hệ số cân bằng giữa phần thưởng cá nhân và phần thưởng toàn cục
 
         # (N + 1) hàng: hàng cuối (index N) luôn bằng 0, dùng làm next_state của bước cuối (đã bị mask bởi done)
         # Không còn hàng phụ chứa v ở cuối nữa: v đã nằm trong quan sát của từng SU.

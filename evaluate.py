@@ -1,5 +1,6 @@
 import os
 import sys
+import json
 import numpy as np
 import torch
 import matplotlib.pyplot as plt
@@ -27,6 +28,20 @@ def select_fixed_actions(num_su: int, p_max: float, k_val=0.0, p_ratio=0.5, rho_
         p_st = float(p_ratio * p_max)
         rho = float(rho_val)
         actions.append(np.array([k, p_st, rho], dtype=np.float32))
+    return actions
+
+
+def select_heuristic_actions(states, i_pr1, i_pr2, p_max, rho0=0.5):
+    """Baseline 3 (tham chiếu mạnh, không học): mỗi SU chỉ dùng quan sát cục bộ của chính nó.
+    k=0, rho=rho0, công suất hiệu dụng Pe = min(C, ngưỡng_PU / g_st_pr, (1-rho0)*P_max):
+    luôn thỏa ràng buộc năng lượng và nhiễu PU. Quan sát: [1]=C, [6]=g_st_pr1, [7]=g_st_pr2, [8]=v (pha PU)."""
+    actions = []
+    for s in states:
+        C, g_pr1, g_pr2, v = float(s[1]), float(s[6]), float(s[7]), float(s[8])
+        thr, g_pr = (i_pr1, g_pr1) if v > 0.5 else (i_pr2, g_pr2)
+        # hệ số 0.999 chừa biên cho sai số làm tròn float32 của hành động (nếu không, Pe có thể vượt C hoặc ngưỡng PU ~1e-8)
+        pe = 0.999 * min(C, thr / max(g_pr, 1e-9), (1.0 - rho0) * p_max)
+        actions.append(np.array([0.0, pe / (1.0 - rho0), rho0], dtype=np.float32))
     return actions
 
 
@@ -120,11 +135,18 @@ def plot_comparison(results_by_algo: dict, save_path: str = "plots/comparison.pn
 
 
 def evaluate_all(
-    num_su: int = 5,
+    num_su=None,
     num_eval_episodes: int = 100,
     model_dir: str = "saved_models/final",
     seed: int = 42,
 ):
+    cfg_path = os.path.join(model_dir, "config.json")
+    cfg = json.load(open(cfg_path)) if os.path.exists(cfg_path) else {}
+    if num_su is None:
+        num_su = int(cfg.get("num_su", 5))
+        print(f"num_su = {num_su} ({'đọc từ config.json' if cfg else 'mặc định, không có config.json'})")
+    elif cfg and int(cfg["num_su"]) != num_su:
+        raise ValueError(f"num_su={num_su} không khớp config.json của model ({cfg['num_su']} SU)")
     torch.manual_seed(seed)
     device = torch.device("cpu")
     state_dim = 10   # phải khớp với train.py / CognitiveRadioEnv.OBS_DIM
@@ -159,6 +181,9 @@ def evaluate_all(
         "Fixed (0.5P, 0.5rho)": run_policy_episodes(
             env, num_eval_episodes,
             lambda s: select_fixed_actions(num_su, env.P_max, 0.0, 0.5, 0.5), seed),
+        "Heuristic (CSI-aware)": run_policy_episodes(
+            env, num_eval_episodes,
+            lambda s: select_heuristic_actions(s, env.I_pr1, env.I_pr2, env.P_max), seed),
         "Random": run_policy_episodes(
             env, num_eval_episodes,
             lambda s: select_random_actions(num_su, env.P_max, rand_rng), seed),
@@ -183,5 +208,5 @@ def evaluate_all(
 if __name__ == "__main__":
     # python evaluate.py [model_dir] [num_su]   ví dụ: python evaluate.py saved_models/final_seed0 10
     model_dir = sys.argv[1] if len(sys.argv) > 1 else "saved_models/final"
-    num_su = int(sys.argv[2]) if len(sys.argv) > 2 else 5
+    num_su = int(sys.argv[2]) if len(sys.argv) > 2 else None   # None: đọc từ config.json
     evaluate_all(num_su=num_su, num_eval_episodes=100, model_dir=model_dir)
