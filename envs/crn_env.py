@@ -3,9 +3,11 @@ import numpy as np
 class CognitiveRadioEnv:
     OBS_DIM = 10  # 8 đặc trưng cũ + pha PU (v[t]) + thời gian chuẩn hóa (t/(N-1))
 
-    def __init__(self, num_su, state_dim=10):
+    def __init__(self, num_su, state_dim=10, project=True, penalty=0.1):
         assert state_dim == self.OBS_DIM, f"state_dim phải bằng {self.OBS_DIM}"
         self.N_SU = num_su                      #Số lượng SU
+        self.project = project                  #True: actions[i][1] là TỈ LỆ của công suất khả thi (không thể vi phạm)
+        self.penalty = penalty                  #Phạt khi phát gây nhiễu PU quá ngưỡng (chỉ dùng khi project=False)
         self.P_max = 1                          #Công suất phát tối đa
         self.N = 20                             #Số lượng kênh (số khe thời gian trong một episode)
         self.A = 10                             #Số kênh bị chiếm bởi PU1
@@ -17,9 +19,6 @@ class CognitiveRadioEnv:
         self.E_max = 0.2                        #Năng lượng tối đa thu thập
         self.C_max = 0.5                        #Năng lượng dự trữ tối đa
         self.epsilon = 1.0                      #Hệ số kênh truyền
-        self.w1 = 0.5                           #Phạt năng lượng
-        self.w2 = 0.5                           #Phạt nhiễu
-        self.beta = 0.99                         #Hệ số cân bằng giữa phần thưởng cá nhân và phần thưởng toàn cục
 
         # (N + 1) hàng: hàng cuối (index N) luôn bằng 0, dùng làm next_state của bước cuối (đã bị mask bởi done)
         # Không còn hàng phụ chứa v ở cuối nữa: v đã nằm trong quan sát của từng SU.
@@ -100,77 +99,52 @@ class CognitiveRadioEnv:
                 self.E_ambient[time_step])
 
 
-    def calculate_penalties(self, time_step, SU_index):
-        return (self.w1 * max(0, self.energy_used[time_step][SU_index] - self.C[time_step][SU_index]) +
-                self.w2 * max(0, self.noise_to_PU[time_step][SU_index] - (self.I_pr1 if time_step < self.A else self.I_pr2)))  #Tính toán phạt năng lượng và phạt nhiễu
-
-
-    def step(self, actions, time_step): #action: [k_i_t, P_sti_t, p_i_t]
+    def step(self, actions, time_step): #action: [k, P (hoặc tỉ lệ công suất nếu project), rho]
         t = time_step
-        self.current_step = t
+        I_pr = self.I_pr1 if t < self.A else self.I_pr2
+        g_pr = self.g_st_pr1[t] if t < self.A else self.g_st_pr2[t]
+        self.P_pt[t] = self.powers[t]
 
-        # ---- [MỤC 5] Vòng 1: ghi hành động của TẤT CẢ SU trước khi tính bất cứ thứ gì ----
+        # Vòng 1: xác định công suất THỰC SỰ phát của mọi SU
         for i in range(self.N_SU):
-            self.P_st[t][i] = actions[i][1]  #Công suất phát của SU_tx
-            self.k[t][i] = 1.0 if actions[i][0] > 0.5 else 0.0   #Chỉ số hành động SU
-            self.rho[t][i] = actions[i][2]  #Hệ số kênh truyền của SU
-        self.P_pt[t] = self.powers[t]  #Công suất phát của PU
+            k = 1.0 if actions[i][0] > 0.5 else 0.0   # 0: thu năng lượng + truyền tin, 1: chỉ thu năng lượng
+            rho = float(actions[i][2])
+            if self.project:
+                # x = (1-rho)*P, chặn bởi pin, ngưỡng nhiễu PU và P_max
+                x_max = max(0.0, min(self.C[t][i], I_pr / (g_pr[i] + 1e-12), (1 - rho) * self.P_max))
+                x = float(actions[i][1]) / self.P_max * x_max
+            else:
+                x = (1 - rho) * float(actions[i][1])
+                if x > self.C[t][i]:    # không đủ năng lượng thì không phát được
+                    x = 0.0
+            if k == 1.0:                # chỉ thu năng lượng: không phát, không gây nhiễu
+                x = 0.0
+            self.k[t][i] = k
+            self.rho[t][i] = rho
+            self.P_st[t][i] = x / (1 - rho) if rho < 1 else 0.0
 
-        # ---- Vòng 2: tính năng lượng, nhiễu, SINR, reward (lúc này action của mọi SU đã là của step t) ----
-        step_global_reward = 0.0
+        # Vòng 2: năng lượng, nhiễu, SINR, reward
+        tx = (1 - self.rho[t]) * self.P_st[t]
         for i in range(self.N_SU):
-            #Năng lượng thu hoạch của SU
             self.E[t][i] = self.calculate_energy_harvested(t, i)
-            #Năng lượng sử dụng của SU
-            self.energy_used[t][i] = (1 - self.k[t][i]) * self.P_st[t][i] * self.T * (1 - self.rho[t][i])
-
-            #Năng lượng dự trữ ở đầu khe t+1 = min(C_max, C[t] + E[t] - energy_used[t])
+            self.energy_used[t][i] = tx[i] * self.T
             if t < self.N - 1:
                 self.C[t + 1][i] = min(self.C_max, self.C[t][i] + self.E[t][i] - self.energy_used[t][i])
+            self.SU_noise[t][i] = float(np.dot(tx, self.g_st_sr[t][:, i]) - tx[i] * self.g_st_sr[t][i][i])
+            pu = self.P_pt[t][0] * self.g_pt1_sr[t][i] if t < self.A else 0.0
+            sinr = tx[i] * self.g_st_sr[t][i][i] / (self.N_0 + pu + self.SU_noise[t][i])
+            self.noise_to_PU[t][i] = tx[i] * g_pr[i]
+            violated = self.noise_to_PU[t][i] > I_pr + 1e-9
+            rate = self.T * np.log2(1 + sinr)
+            self.data_rate[t][i] = 0.0 if violated else rate     # chỉ đếm throughput HỢP LỆ
+            self.personal_reward[t][i] = -self.penalty if violated else rate
 
-            #Nhiễu từ các SU khác (dùng action của step hiện tại, không còn giá trị cũ)
-            self.SU_noise[t][i] = sum(
-                (1 - self.rho[t][j]) * self.P_st[t][j] * self.g_st_sr[t][j][i]
-                for j in range(self.N_SU) if j != i
-            )
+        self.global_reward = float(self.personal_reward[t].sum())
+        # Critic cộng reward của các agent lại, nên mỗi agent nhận phần của riêng nó (không cần beta)
+        self.personal_reward_combined[t] = self.personal_reward[t]
 
-            #Signal to Noise plus Interference Ratio (SINR) của SU
-            SINR_1 = ((1 - self.rho[t][i]) * self.P_st[t][i] * self.g_st_sr[t][i][i]) / (self.N_0 + self.P_pt[t][0] * self.g_pt1_sr[t][i] + self.SU_noise[t][i])
-            SINR_2 = ((1 - self.rho[t][i]) * self.P_st[t][i] * self.g_st_sr[t][i][i]) / (self.N_0 + self.SU_noise[t][i])
-
-            if t < self.A: #PU1 đang hoạt động
-                self.data_rate[t][i] = self.T * np.log2(1 + SINR_1)
-                self.noise_to_PU[t][i] = (1 - self.rho[t][i]) * self.P_st[t][i] * self.g_st_pr1[t][i]
-            else: #PU2 đang hoạt động
-                self.data_rate[t][i] = self.T * np.log2(1 + SINR_2)
-                self.noise_to_PU[t][i] = (1 - self.rho[t][i]) * self.P_st[t][i] * self.g_st_pr2[t][i]
-
-            #Thưởng cá nhân không phạt của SU
-            I_pr = self.I_pr1 if t < self.A else self.I_pr2
-            if self.k[t][i] == 0 and (1 - self.rho[t][i]) * self.P_st[t][i] * self.T <= self.C[t][i] and self.noise_to_PU[t][i] <= I_pr:
-                self.personal_reward[t][i] = self.data_rate[t][i]
-            elif self.k[t][i] == 1 and (1 - self.rho[t][i]) * self.P_st[t][i] * self.T > self.C[t][i]:
-                self.personal_reward[t][i] = 0
-            else:
-                self.personal_reward[t][i] = -1
-
-            step_global_reward += self.personal_reward[t][i] #Thưởng toàn cục
-            self.penalties[t][i] = self.calculate_penalties(t, i)
-
-        self.global_reward = step_global_reward
-
-        #Tính toán phần thưởng cá nhân (đã trộn với toàn cục) của SU
-        for i in range(self.N_SU):
-            self.personal_reward_combined[t][i] = self.beta * self.global_reward + (1 - self.beta) * (self.personal_reward[t][i] - self.penalties[t][i])
-
-        #Cập nhật trạng thái của SU ở đầu khe thời gian tiếp theo (t+1)
         if t < self.N - 1:
             for su_index in range(self.N_SU):
                 self.get_local_observation(t + 1, su_index)
-
-        # ---- [MỤC 4] Chạy đủ N bước (t = 0..N-1); bước cuối là kết thúc thật của bài toán hữu hạn ----
-        # self.S[N] luôn bằng 0 và sẽ bị mask bởi (1 - done) khi tính target Q.
         done = (t == self.N - 1)
-
-        # .copy() để replay buffer không giữ view của mảng nội bộ
         return self.S[t + 1].copy(), self.personal_reward_combined[t].copy(), self.global_reward, done

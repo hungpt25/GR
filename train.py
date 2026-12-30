@@ -1,6 +1,7 @@
 import os
 import sys
 import math
+import json
 import random
 import numpy as np
 import torch
@@ -11,21 +12,23 @@ from utils.buffer import MultiAgentReplayBuffer
 from models.actor import Actor
 from models.critic import CentralizedCritic
 
-# --- 0. SEED (tùy chọn): python train.py 0  /  python train.py 1 ... ---
+# --- 0. CHẠY: python train.py SEED NUM_SU   ví dụ: python train.py 0 10 ---
 seed = int(sys.argv[1]) if len(sys.argv) > 1 else None
 if seed is not None:
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
-out_dir = f"saved_models/final_seed{seed}" if seed is not None else "saved_models/final"
 
 # --- 1. KHỞI TẠO MÔI TRƯỜNG VÀ THAM SỐ ---
-num_su = 15
+num_su = int(sys.argv[2]) if len(sys.argv) > 2 else 5
+project = os.environ.get("PROJECT", "1") == "1"
+penalty = float(os.environ.get("PENALTY", 0.1))
+out_dir = f"saved_models/su{num_su}_seed{seed}"
 state_dim = 10   # [MỤC 3] 8 đặc trưng cũ + pha PU v[t] + thời gian t/(N-1)
 action_dim = 3
 # [MỤC 7] Critic dùng TỔNG log_prob của cả num_su agent -> target entropy cũng phải là tổng
 target_entropy = -action_dim * num_su
-env = CognitiveRadioEnv(num_su=num_su, state_dim=state_dim)
+env = CognitiveRadioEnv(num_su=num_su, state_dim=state_dim, project=project, penalty=penalty)
 action_low = [0.0, 0.0, 0.0]
 action_high = [1.0, env.P_max, 1.0]
 global_state_dim = num_su * state_dim
@@ -46,6 +49,7 @@ log_alpha = torch.tensor([math.log(0.2)], requires_grad=True, device=device)
 alpha_optimizer = torch.optim.Adam([log_alpha], lr=3e-4)
 
 batch_size = 64
+update_every = int(os.environ.get("UPDATE_EVERY", 1))  # >1: cập nhật thưa hơn, train nhanh hơn
 num_episodes = int(os.environ.get("NUM_EPISODES", 1600))  # có thể ghi đè bằng biến môi trường (dùng cho smoke test)
 gamma = 0.99 #Hệ số chiết khấu phần thưởng
 tau = 0.005 #Used for soft update
@@ -122,7 +126,7 @@ for episode in range(num_episodes):
 
         states = next_states
 
-        if replay_buffer.size() >= 600:
+        if replay_buffer.size() >= 600 and (episode * env.N + time_step) % update_every == 0:
             (b_global_states,
              b_local_states,
              b_joint_actions,
@@ -174,20 +178,14 @@ for episode in range(num_episodes):
 
             # --- 2. CẬP NHẬT CÁC MẠNG ACTOR ---
             batch_log_probs = []   # [MỤC 7] gom log_prob của MỖI agent để cập nhật alpha
+            with torch.no_grad():   # lấy mẫu hành động của các agent khác 1 lần, nhanh hơn O(N^2)
+                others = [binarize_k(act_net.sample(b_local_states[:, j, :])[0]) for j, act_net in enumerate(actors)]
             for i, (actor, actor_optimizer) in enumerate(zip(actors, actor_optimizers)):
                 actor_optimizer.zero_grad()
 
-                curr_actions = []
-                own_log_prob = None
-                for j, act_net in enumerate(actors):
-                    if j == i:
-                        act, own_log_prob = act_net.sample(b_local_states[:, j, :])
-                        curr_actions.append(binarize_k(act))   # [MỤC 8] straight-through cho k
-                    else:
-                        with torch.no_grad():
-                            act, _ = act_net.sample(b_local_states[:, j, :])
-                            curr_actions.append(binarize_k(act))
-
+                act, own_log_prob = actor.sample(b_local_states[:, i, :])
+                curr_actions = list(others)
+                curr_actions[i] = binarize_k(act)   # [MỤC 8] straight-through cho k
                 b_curr_joint_actions = torch.cat(curr_actions, dim=-1)
 
                 q1, q2 = critic(b_global_states, b_curr_joint_actions)
@@ -238,6 +236,8 @@ for episode in range(num_episodes):
 
 # Tạo thư mục chứa model nếu chưa có
 os.makedirs(out_dir, exist_ok=True)
+with open(f"{out_dir}/config.json", "w") as fp:
+    json.dump({"num_su": num_su, "project": project, "penalty": penalty}, fp)
 
 # 1. Lưu trọng số của tất cả các Actors (vì mỗi SU có một actor riêng)
 for i, actor in enumerate(actors):
@@ -256,4 +256,4 @@ np.savez(
     rho=np.array(history_rho, dtype=np.float32),
     alpha=np.array(history_alpha, dtype=np.float32),
 )
-print("Saved to", out_dir)
+print("Saved to", out_dir)

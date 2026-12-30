@@ -1,5 +1,6 @@
 import os
 import sys
+import json
 import numpy as np
 import torch
 import matplotlib.pyplot as plt
@@ -61,7 +62,7 @@ def run_policy_episodes(env, num_eval_episodes: int, action_fn, seed: int = 42):
             for i in range(num_su):
                 if env.noise_to_PU[t_step][i] > threshold:
                     interference_viol += 1
-                if env.energy_used[t_step][i] > env.C[t_step][i]:
+                if env.energy_used[t_step][i] > env.C[t_step][i] + 1e-9:
                     energy_viol += 1
 
             states = next_states
@@ -120,7 +121,6 @@ def plot_comparison(results_by_algo: dict, save_path: str = "plots/comparison.pn
 
 
 def evaluate_all(
-    num_su: int = 5,
     num_eval_episodes: int = 100,
     model_dir: str = "saved_models/final",
     seed: int = 42,
@@ -130,7 +130,13 @@ def evaluate_all(
     state_dim = 10   # phải khớp với train.py / CognitiveRadioEnv.OBS_DIM
     action_dim = 3
 
-    env = CognitiveRadioEnv(num_su=num_su, state_dim=state_dim)
+    with open(f"{model_dir}/config.json") as fp:     # num_su lấy đúng từ lúc train
+        cfg = json.load(fp)
+    num_su = cfg["num_su"]
+    env = CognitiveRadioEnv(num_su=num_su, state_dim=state_dim, project=cfg["project"], penalty=cfg["penalty"])
+    # baseline luôn phát công suất vật lý (không chiếu)
+    base_env = CognitiveRadioEnv(num_su=num_su, state_dim=state_dim, project=False, penalty=cfg["penalty"])
+    greedy_env = CognitiveRadioEnv(num_su=num_su, state_dim=state_dim, project=True)
     action_low = [0.0, 0.0, 0.0]
     action_high = [1.0, env.P_max, 1.0]
 
@@ -156,11 +162,14 @@ def evaluate_all(
 
     results = {
         "MASAC": run_policy_episodes(env, num_eval_episodes, masac_policy, seed),
+        "Greedy": run_policy_episodes(
+            greedy_env, num_eval_episodes,
+            lambda s: select_fixed_actions(num_su, env.P_max, 0.0, 1.0, 0.5), seed),
         "Fixed (0.5P, 0.5rho)": run_policy_episodes(
-            env, num_eval_episodes,
+            base_env, num_eval_episodes,
             lambda s: select_fixed_actions(num_su, env.P_max, 0.0, 0.5, 0.5), seed),
         "Random": run_policy_episodes(
-            env, num_eval_episodes,
+            base_env, num_eval_episodes,
             lambda s: select_random_actions(num_su, env.P_max, rand_rng), seed),
     }
 
@@ -181,7 +190,5 @@ def evaluate_all(
 
 
 if __name__ == "__main__":
-    # python evaluate.py [model_dir] [num_su]   ví dụ: python evaluate.py saved_models/final_seed0 10
-    model_dir = sys.argv[1] if len(sys.argv) > 1 else "saved_models/final"
-    num_su = int(sys.argv[2]) if len(sys.argv) > 2 else 5
-    evaluate_all(num_su=num_su, num_eval_episodes=100, model_dir=model_dir)
+    # python evaluate.py saved_models/su10_seed0
+    evaluate_all(num_eval_episodes=100, model_dir=sys.argv[1])
