@@ -2,6 +2,8 @@ import numpy as np
 
 class CognitiveRadioEnv:
     OBS_DIM = 10  # 8 đặc trưng cũ + pha PU (v[t]) + thời gian chuẩn hóa (t/(N-1))
+    ACTION_DIM = 2  # hành động của mỗi SU: [u, rho]
+    SAFETY = 0.999  # chừa biên làm tròn cho ràng buộc năng lượng và nhiễu PU
 
     def __init__(self, num_su, state_dim=10):
         assert state_dim == self.OBS_DIM, f"state_dim phải bằng {self.OBS_DIM}"
@@ -19,7 +21,7 @@ class CognitiveRadioEnv:
         self.epsilon = 1.0                      #Hệ số kênh truyền
         self.w1 = 0.5                           #Phạt năng lượng
         self.w2 = 0.5                           #Phạt nhiễu
-        self.beta = 0.8                         #Hệ số cân bằng giữa phần thưởng cá nhân và phần thưởng toàn cục
+        self.beta = 0.5                         #Hệ số cân bằng giữa phần thưởng cá nhân và phần thưởng toàn cục
 
         # (N + 1) hàng: hàng cuối (index N) luôn bằng 0, dùng làm next_state của bước cuối (đã bị mask bởi done)
         # Không còn hàng phụ chứa v ở cuối nữa: v đã nằm trong quan sát của từng SU.
@@ -34,7 +36,8 @@ class CognitiveRadioEnv:
         self.P_st = np.zeros((self.N, self.N_SU))  #Công suất phát của SU_tx
         self.P_pt = np.zeros((self.N, 2))  #Công suất phát của PU
         self.k = np.zeros((self.N, self.N_SU))    #Chỉ số hành động SU (0: thu năng lượng + truyền tin, 1: thu năng lượng)
-        self.rho = np.zeros((self.N, self.N_SU))   #Hệ số kênh truyền của SU
+        self.rho = np.zeros((self.N, self.N_SU))   #Tỉ lệ thời gian thu năng lượng của SU
+        self.u = np.zeros((self.N, self.N_SU))     #Mức dùng công suất an toàn (agent chọn), u in [0, 1]
         self.E_ambient = np.random.uniform(0, self.E_max, size=self.N)  #Năng lượng thu hoạch từ môi trường
         self.energy_used = np.zeros((self.N, self.N_SU))  #Năng lượng sử dụng của SU
         self.noise_to_PU = np.zeros((self.N, self.N_SU))  #Nhiễu gây ra cho PU bởi SU
@@ -83,6 +86,7 @@ class CognitiveRadioEnv:
         self.P_st[:] = 0
         self.k[:] = 0
         self.rho[:] = 0
+        self.u[:] = 0
         self.generate_random_channel()
         self.v = [1] * self.A + [0] * (self.N - self.A)  #A khe đầu bị chiếm bởi PU1, các khe còn lại bởi PU2
         self.S[:] = 0
@@ -105,15 +109,24 @@ class CognitiveRadioEnv:
                 self.w2 * max(0, self.noise_to_PU[time_step][SU_index] - (self.I_pr1 if time_step < self.A else self.I_pr2)))  #Tính toán phạt năng lượng và phạt nhiễu
 
 
-    def step(self, actions, time_step): #action: [k_i_t, P_sti_t, p_i_t]
+    def step(self, actions, time_step): #actions[i] = [u_i_t, rho_i_t]
         t = time_step
         self.current_step = t
 
-        # ---- [MỤC 5] Vòng 1: ghi hành động của TẤT CẢ SU trước khi tính bất cứ thứ gì ----
+        # ---- Vòng 1: đổi hành động [u, rho] của TẤT CẢ SU thành P_st (ràng buộc thỏa theo cấu trúc) ----
+        # Công suất hiệu dụng Pe = (1 - rho) * P_st = u * Pe_max, với
+        # Pe_max = SAFETY * min(C, I_pr / g_st_pr, (1 - rho) * P_max)  -> luôn thỏa ràng buộc năng lượng và nhiễu PU
+        I_pr = self.I_pr1 if t < self.A else self.I_pr2
         for i in range(self.N_SU):
-            self.P_st[t][i] = actions[i][1]  #Công suất phát của SU_tx
-            self.k[t][i] = 1.0 if actions[i][0] > 0.5 else 0.0   #Chỉ số hành động SU
-            self.rho[t][i] = actions[i][2]  #Hệ số kênh truyền của SU
+            u = float(np.clip(actions[i][0], 0.0, 1.0))
+            rho = float(np.clip(actions[i][1], 0.0, 1.0))
+            g_pr = self.g_st_pr1[t][i] if t < self.A else self.g_st_pr2[t][i]
+            pe_max = self.SAFETY * min(self.C[t][i], I_pr / max(g_pr, 1e-9), (1.0 - rho) * self.P_max)
+            pe = u * pe_max
+            self.u[t][i] = u
+            self.rho[t][i] = rho
+            self.k[t][i] = 0.0   # k cố định bằng 0: vừa thu năng lượng vừa truyền; im lặng = (u = 0)
+            self.P_st[t][i] = pe / (1.0 - rho) if (1.0 - rho) > 1e-6 else 0.0
         self.P_pt[t] = self.powers[t]  #Công suất phát của PU
 
         # ---- Vòng 2: tính năng lượng, nhiễu, SINR, reward (lúc này action của mọi SU đã là của step t) ----

@@ -23,12 +23,12 @@ out_dir = f"saved_models/final_seed{seed}" if seed is not None else "saved_model
 # --- 1. KHỞI TẠO MÔI TRƯỜNG VÀ THAM SỐ ---
 num_su = int(os.environ.get("NUM_SU", 5))   # đặt bằng biến môi trường, không cần sửa code mỗi nhánh
 state_dim = 10   # [MỤC 3] 8 đặc trưng cũ + pha PU v[t] + thời gian t/(N-1)
-action_dim = 3
+action_dim = 2   # hành động mỗi SU: [u, rho]; u = tỉ lệ công suất an toàn tối đa, k cố định = 0
 # [MỤC 7] Critic dùng TỔNG log_prob của cả num_su agent -> target entropy cũng phải là tổng
 target_entropy = -action_dim * num_su
 env = CognitiveRadioEnv(num_su=num_su, state_dim=state_dim)
-action_low = [0.0, 0.0, 0.0]
-action_high = [1.0, env.P_max, 1.0]
+action_low = [0.0, 0.0]
+action_high = [1.0, 1.0]
 global_state_dim = num_su * state_dim
 total_action_dim = num_su * action_dim
 
@@ -60,17 +60,6 @@ history_rho = []  # shape: (num_episodes, num_su)
 history_alpha = []
 
 
-def binarize_k(a):
-    """[MỤC 8] a: [B, action_dim] (đã scale về [low, high]).
-    Forward: k được nhị phân hóa y như env thực thi (k > 0.5).
-    Backward: straight-through, gradient chảy qua k liên tục của actor.
-    Nhờ vậy critic luôn nhìn thấy đúng hành động đã thực thi (k ∈ {0, 1})."""
-    k = a[:, 0:1]
-    k_hard = (k > 0.5).float()
-    k_st = k_hard + k - k.detach()
-    return torch.cat([k_st, a[:, 1:]], dim=-1)
-
-
 # --- 2. VÒNG LẶP HUẤN LUYỆN CHÍNH ---
 for episode in range(num_episodes):
     states = env.reset()  # [num_su, state_dim], mỗi SU đã có v[t] và t/(N-1) trong quan sát
@@ -98,7 +87,6 @@ for episode in range(num_episodes):
             with torch.no_grad():
                 act, _ = actor.sample(state_t)
             a = act.cpu().numpy()[0]
-            a[0] = 1.0 if a[0] > 0.5 else 0.0   # [MỤC 8] lưu vào buffer đúng k nhị phân mà env sẽ thực thi
             joint_actions.append(a)
 
         #2. Thực thi hành động xuống môi trường
@@ -152,7 +140,7 @@ for episode in range(num_episodes):
                 next_log_probs = []
                 for i, actor in enumerate(actors):
                     act, log_prob = actor.sample(b_next_local_states[:, i, :])
-                    next_actions.append(binarize_k(act))   # [MỤC 8] k nhị phân giống lúc thực thi
+                    next_actions.append(act)
                     next_log_probs.append(log_prob)
 
                 b_next_joint_actions = torch.cat(next_actions, dim=-1)  # [B, total_action_dim]
@@ -183,11 +171,11 @@ for episode in range(num_episodes):
                 for j, act_net in enumerate(actors):
                     if j == i:
                         act, own_log_prob = act_net.sample(b_local_states[:, j, :])
-                        curr_actions.append(binarize_k(act))   # [MỤC 8] straight-through cho k
+                        curr_actions.append(act)
                     else:
                         with torch.no_grad():
                             act, _ = act_net.sample(b_local_states[:, j, :])
-                            curr_actions.append(binarize_k(act))
+                            curr_actions.append(act)
 
                 b_curr_joint_actions = torch.cat(curr_actions, dim=-1)
 
@@ -246,7 +234,7 @@ for i, actor in enumerate(actors):
 
 # Lưu cấu hình để evaluate.py tự biết số SU
 with open(f"{out_dir}/config.json", "w") as f:
-    json.dump({"num_su": num_su, "state_dim": state_dim, "beta": env.beta,
+    json.dump({"num_su": num_su, "state_dim": state_dim, "action_dim": action_dim, "beta": env.beta,
                "num_episodes": num_episodes, "seed": seed}, f)
 
 # 2. Lưu trọng số của Centralized Critic
