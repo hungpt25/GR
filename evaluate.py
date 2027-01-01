@@ -99,6 +99,102 @@ def tune_threshold(env, taus=(0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5), episodes: i
     return best_tau
 
 
+def collect_u_vs_gii(env, action_fn, num_episodes: int = 100, seed: int = 42):
+    """Thu (g_ii, u, rho) của mọi SU-khe khi chạy action_fn.
+    g_ii = kênh trực tiếp SU-Tx -> SU-Rx của chính SU đó (quan sát số 5, index 4), lấy đúng lúc ra quyết định."""
+    np.random.seed(seed)
+    g_list, u_list, rho_list = [], [], []
+    for _ in range(num_episodes):
+        states = env.reset()
+        done = False
+        t_step = 0
+        while not done:
+            actions = action_fn(states)
+            acts = np.asarray(actions, dtype=np.float64)
+            g_list.append(np.asarray(states)[:, 4].copy())
+            u_list.append(acts[:, 0])
+            rho_list.append(acts[:, 1])
+            states, _, _, done = env.step(actions, t_step)
+            t_step += 1
+    return np.concatenate(g_list), np.concatenate(u_list), np.concatenate(rho_list)
+
+
+def _spearman(a, b):
+    """Hệ số tương quan hạng Spearman (xấp xỉ, không xử lý đồng hạng); NaN nếu một biến không đổi."""
+    if np.std(a) < 1e-12 or np.std(b) < 1e-12:
+        return float("nan")
+    ra = np.argsort(np.argsort(a)).astype(float)
+    rb = np.argsort(np.argsort(b)).astype(float)
+    return float(np.corrcoef(ra, rb)[0, 1])
+
+
+U_EDGES = (0.0, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, np.inf)
+
+
+def summarize_u_vs_gii(g, u, edges=U_EDGES):
+    """Thống kê u theo từng khoảng g_ii. silent: u < 0.05, full: u > 0.95."""
+    rows = []
+    for lo, hi in zip(edges[:-1], edges[1:]):
+        m = (g >= lo) & (g < hi)
+        n = int(m.sum())
+        rows.append({
+            "lo": lo, "hi": hi, "n": n, "share": 100.0 * n / max(1, len(g)),
+            "mean_u": float(u[m].mean()) if n else float("nan"),
+            "std_u": float(u[m].std()) if n else float("nan"),
+            "silent": 100.0 * float((u[m] < 0.05).mean()) if n else float("nan"),
+            "full": 100.0 * float((u[m] > 0.95).mean()) if n else float("nan"),
+        })
+    return rows
+
+
+def print_u_vs_gii(rows, g, u, title="MASAC"):
+    print(f"\n=== u THEO g_ii ({title}) ===")
+    print(f"{'g_ii':>12} | {'% mẫu':>6} | {'u trung bình':>12} | {'std u':>6} | {'% im lặng (u<0.05)':>19} | {'% u>0.95':>8}")
+    for r in rows:
+        hi = "inf" if np.isinf(r["hi"]) else f"{r['hi']:.2f}"
+        print(f"{r['lo']:>5.2f}-{hi:>5} | {r['share']:6.1f} | {r['mean_u']:12.3f} | {r['std_u']:6.3f} | {r['silent']:19.1f} | {r['full']:8.1f}")
+    print(f"Tương quan hạng Spearman giữa g_ii và u: {_spearman(g, u):.3f}  (gần 0: u không phụ thuộc g_ii; dương mạnh: đã học quy tắc ngưỡng)")
+
+
+def plot_u_vs_gii(rows, tau, save_path: str, title: str = "MASAC"):
+    os.makedirs(os.path.dirname(save_path) or ".", exist_ok=True)
+    labels = [f"{r['lo']:.2f}-{'inf' if np.isinf(r['hi']) else format(r['hi'], '.2f')}" for r in rows]
+    x = np.arange(len(rows))
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13, 4.8))
+
+    ax1.errorbar(x, [r["mean_u"] for r in rows], yerr=[r["std_u"] for r in rows], fmt="o-", capsize=4, label=f"{title}: u trung bình ± std")
+    # Mốc tham chiếu: heuristic có ngưỡng cho u = 0 khi g_ii <= tau, u = 1 khi g_ii > tau
+    ref = [0.0 if r["hi"] <= tau else (1.0 if r["lo"] >= tau else float("nan")) for r in rows]
+    ax1.plot(x, ref, "s--", color="tab:red", label=f"Heuristic ngưỡng (tau={tau})")
+    ax1.set_xticks(x)
+    ax1.set_xticklabels(labels, rotation=25, ha="right", fontsize=8)
+    ax1.set_xlabel("g_ii (kênh trực tiếp)")
+    ax1.set_ylabel("u")
+    ax1.set_ylim(-0.05, 1.05)
+    ax1.set_title(f"u theo g_ii - {title}")
+    ax1.grid(True, linestyle="--", alpha=0.4)
+    ax1.legend(fontsize=8)
+
+    silent = np.array([r["silent"] for r in rows])
+    full = np.array([r["full"] for r in rows])
+    mid = 100.0 - silent - full
+    ax2.bar(x, silent, label="im lặng (u < 0.05)")
+    ax2.bar(x, mid, bottom=silent, label="một phần")
+    ax2.bar(x, full, bottom=silent + mid, label="đầy đủ (u > 0.95)")
+    ax2.set_xticks(x)
+    ax2.set_xticklabels(labels, rotation=25, ha="right", fontsize=8)
+    ax2.set_xlabel("g_ii (kênh trực tiếp)")
+    ax2.set_ylabel("% SU-khe")
+    ax2.set_title("Phân bố mức dùng công suất")
+    ax2.set_ylim(0, 125)   # chừa chỗ cho chú thích
+    ax2.legend(fontsize=8, ncol=3, loc="upper center")
+
+    plt.tight_layout()
+    plt.savefig(save_path, dpi=200)
+    plt.close()
+    print(f"Đã lưu: {save_path}")
+
+
 def plot_comparison(results_by_algo: dict, save_path: str = "plots/comparison.png"):
     """Vẽ biểu đồ cột so sánh MASAC và các baseline."""
     os.makedirs(os.path.dirname(save_path) or ".", exist_ok=True)
@@ -200,6 +296,14 @@ def evaluate_all(
 
     tag = os.path.basename(os.path.normpath(model_dir))
     plot_comparison(results, save_path=f"plots/comparison_{tag}.png")
+
+    # Chẩn đoán: MASAC có học quy tắc "kênh trực tiếp yếu thì im lặng" không?
+    g, u, rr = collect_u_vs_gii(env, masac_policy, num_eval_episodes, seed)
+    rows = summarize_u_vs_gii(g, u)
+    print_u_vs_gii(rows, g, u, "MASAC")
+    os.makedirs("plots", exist_ok=True)
+    np.savez(f"plots/u_vs_gii_{tag}.npz", g=g, u=u, rho=rr)
+    plot_u_vs_gii(rows, tau, f"plots/u_vs_gii_{tag}.png", "MASAC")
     return results
 
 
